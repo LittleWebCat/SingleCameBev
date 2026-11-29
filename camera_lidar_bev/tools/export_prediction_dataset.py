@@ -30,8 +30,10 @@ ROOT = Path(__file__).resolve().parents[1]
 ODOM, DETS = '/camera_lidar_bev/localization/odometry', '/camera_lidar_bev/lidar_detections_3d'
 
 
-def read_bag(bag, min_score=0.2, max_range_m=80.0):
-    """(frame times, ego [x, y, z, yaw], detections [(frame, class, xyz, size, yaw, score)])."""
+def read_bag(bag, min_score=0.2, max_range_m=80.0, classes=None):
+    """(frame times, ego [x, y, z, yaw], detections [(frame, class, xyz, size, yaw, score)]); classes: the class
+    names kept (default the trackable ones, GROUP_OF)."""
+    classes = GROUP_OF if classes is None else classes
     r = rosbag2_py.SequentialReader()
     r.open(rosbag2_py.StorageOptions(uri=str(bag), storage_id='mcap'), rosbag2_py.ConverterOptions('', ''))
     types = {t.name: t.type for t in r.get_all_topics_and_types()}
@@ -64,7 +66,7 @@ def read_bag(bag, min_score=0.2, max_range_m=80.0):
                 continue
             cls, score = d.results[0].hypothesis.class_id, d.results[0].hypothesis.score
             c = d.bbox.center.position
-            if cls not in GROUP_OF or score < min_score or math.hypot(c.x, c.y) > max_range_m:
+            if cls not in classes or score < min_score or math.hypot(c.x, c.y) > max_range_m:
                 continue
             q = d.bbox.center.orientation
             yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))

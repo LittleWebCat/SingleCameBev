@@ -5,10 +5,15 @@ Display only (never commands the vehicle). Publishes two MarkerArrays for config
   * /camera_lidar_bev/bev_scene/static_markers (latched, frame enu, frame-locked; republished every 2 s):
     the mapped route (navtraj) as a thin centre line at road level, every kept stop
     sign of MAP/landmarks/landmarks_reviewed.json as a red octagon on a pole facing the approaching
-    lane with its estimated stop line as a white bar on the road (traffic lights are never drawn), and a
+    lane with its estimated stop line as a white bar on the road; each kept traffic light as a pole and a signal
+    head (dim lamps) with a line down to the lane it controls (yellow: the route's
+    lane, whose lights the planner obeys; grey: other lanes) and its signal's stop line dashed on the road; and a
     translucent body for the own vehicle (os_sensor, from the detector's self-mask envelope).
   * /camera_lidar_bev/bev_scene/markers (rebuilt with DELETEALL on every detection message, and at
     least every 0.15 s otherwise):
+      - live traffic-light colours from /camera_lidar_bev/traffic_lights/mapped (tools/traffic_light_mapper.py): the
+        lit lamp of each mapped light glows red / yellow / green with the colour written above it, and a signal's
+        dashed stop line takes its colour (red if any of the route-lane lights shows red); nothing when unknown;
       - objects of /camera_lidar_bev/lidar_detections_3d (os_sensor) as translucent boxes with edges and a
         heading tick, coloured by class: vehicles violet, pedestrians amber, cyclists / motorcycles pink,
         others grey; label "class distance". Objects within the planned corridor (via the localization
@@ -120,7 +125,7 @@ class Scene:
         return m
 
 
-def static_scene(route, stops, ego, args):
+def static_scene(route, stops, ego, args, signals=(), live=None):
     s = Scene('enu', rclpy.time.Time().to_msg())
     lift = args.ground_offset_m
     road = route + [0, 0, lift + 0.03]
@@ -158,6 +163,56 @@ def static_scene(route, stops, ego, args):
             bar.pose.position = pt(mid[0], mid[1], mid[2] + 0.04)
             bar.pose.orientation.z, bar.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
             bar.scale.x, bar.scale.y, bar.scale.z = float(np.hypot(*d[:2])), args.stop_line_width_m, 0.04
+    for sig in signals:  # mapped traffic lights (live colour is not shown yet: the lamps are dim)
+        i_line = int(np.argmin(np.hypot(*(route[:, :2] - sig['line_xy']).T)))
+        travel = h[i_line]
+        face = np.array([-math.cos(travel), -math.sin(travel), 0.0])  # toward the approaching vehicle
+        u = np.array([-face[1], face[0], 0.0])
+        for l in sig['lights']:
+            x, y, z = l['position_enu_m']
+            j = int(np.argmin(np.hypot(*(route[:, :2] - (x, y)).T)))
+            ground = route[j, 2] + lift
+            head_h = args.light_head_m
+            top = z - head_h / 2
+            pole = s.add('traffic_light', Marker.CYLINDER, (0.75, 0.77, 0.80), locked=True)
+            pole.pose.position = pt(x, y, (ground + top) / 2)
+            pole.scale.x = pole.scale.y = 0.2
+            pole.scale.z = max(0.1, top - ground)
+            if l.get('lane_end') is not None:  # which lane this light controls: a line down to that lane's stop point
+                link = s.add('traffic_light_lane', Marker.LINE_STRIP, (1.0, 0.85, 0.2) if l['obeyed'] else (0.55, 0.55, 0.6),
+                             0.9 if l['obeyed'] else 0.5, locked=True)
+                link.scale.x = 0.08 if l['obeyed'] else 0.05
+                ex, ey = (float(v) for v in l['lane_end'])
+                link.points = [pt(x, y, top), pt(ex, ey, ground + 0.1)]
+            head = s.add('traffic_light', Marker.CUBE, (0.12, 0.12, 0.12), locked=True)
+            head.pose.position = pt(x, y, z)
+            head.pose.orientation.z, head.pose.orientation.w = math.sin(travel / 2), math.cos(travel / 2)
+            head.scale.x, head.scale.y, head.scale.z = 0.5, head_h * 0.42, head_h
+            for k, (name, rgb) in enumerate((('red', (0.55, 0.12, 0.12)), ('yellow', (0.55, 0.45, 0.10)), ('green', (0.12, 0.50, 0.18)))):
+                lamp = s.add('traffic_light', Marker.SPHERE, rgb, locked=True)  # dim: the live colour lights one up
+                at = np.array([x, y, z + head_h * (1 / 3 - k / 3)]) + face * 0.27
+                lamp.pose.position = pt(*at)
+                lamp.scale.x = lamp.scale.y = lamp.scale.z = head_h * 0.27
+                if live is not None:
+                    live['lamps'].setdefault(l['id'], {'size': head_h * 0.27, 'label': (x, y, z + head_h / 2 + 1.6), 'face': face})[name] = at
+            what = f"lane {l['lane']} ({'/'.join(l['turns'])})" if l.get('lane') is not None else 'lane ?'
+            s.text('traffic_light', (x, y, z + head_h / 2 + 0.45),
+                   f"light #{l['id']}: {what}" + (' - route' if l['obeyed'] else ''), 0.6,
+                   (1, 1, 1) if l['obeyed'] else (0.6, 0.6, 0.65), locked=True)
+        # the signal's stop line across the route: dashed so it is not taken for a stop-sign line
+        lx, ly = sig['line_xy']
+        lz = route[i_line, 2] + lift + 0.05
+        for d0 in np.arange(-1.8, 1.8, 0.6):
+            dash = s.add('signal_stop_line', Marker.CUBE, (0.95, 0.95, 0.95), 0.9, locked=True)
+            dash.pose.position = pt(lx + u[0] * (d0 + 0.15), ly + u[1] * (d0 + 0.15), lz)
+            dash.pose.orientation.z, dash.pose.orientation.w = math.sin((travel + math.pi / 2) / 2), math.cos((travel + math.pi / 2) / 2)
+            dash.scale.x, dash.scale.y, dash.scale.z = 0.3, args.stop_line_width_m, 0.04
+            if live is not None:
+                live['lines'].setdefault(sig['id'], []).append((np.array([lx + u[0] * (d0 + 0.15), ly + u[1] * (d0 + 0.15), lz + 0.02]),
+                                                                travel + math.pi / 2))
+        s.text('signal_stop_line', (lx, ly, lz + 0.8), f"signal {sig['id']}", 0.7, (0.95, 0.95, 0.95), locked=True)
+        if live is not None:
+            live['signal_label'][sig['id']] = (lx, ly, lz + 2.2)
     if ego is not None:
         (x0, y0, z0), (x1, y1, z1) = ego
         body = s.add('ego_body', Marker.CUBE, EGO_RGB, 0.28, frame='os_sensor', locked=True)
@@ -187,6 +242,7 @@ def main():
     parser.add_argument('--max-speed-mps', type=float, default=4.4704, help='speed colour scale (planner state wins)')
     parser.add_argument('--sign-radius-m', type=float, default=0.55, help='octagon size (real signs are ~0.38)')
     parser.add_argument('--stop-line-width-m', type=float, default=0.5)
+    parser.add_argument('--light-head-m', type=float, default=2.2, help='drawn traffic-light head height (drawn large to be seen)')
     parser.add_argument('--corridor-m', type=float, default=1.25,
                         help='in path: object centre within this plus its half width of the planned centre line')
     parser.add_argument('--stale-s', type=float, default=0.5)
@@ -214,14 +270,36 @@ def main():
         log.warn(f'No {landmark_file}: no stop signs shown (review them with tools/review_landmarks.py)')
     stop_lines = {l['id']: np.array(l['stop_line_estimated']['endpoints_enu_m'], float)
                   for l in stops if l.get('stop_line_estimated')}
-    static = static_scene(route, stops, ego_envelope(args.detector_config), args)
+    signals = []
+    if landmark_file.exists() and (args.map / 'hdmap/hdmap3d_enu.json').exists():
+        # the planner's own signals, stop lines and light -> lane assignment
+        from planner_core import PlannerConfig, approach_lanes, assign_light_lanes, load_signals
+        from route_geometry import Route
+        full = Route(args.map / 'gps_alignment/trajectory_enu.csv')
+        lights = {l['id']: l for l in json.loads(landmark_file.read_text())['landmarks']}
+        layers = json.loads((args.map / 'hdmap/hdmap3d_enu.json').read_text())['layers']
+        assigned = assign_light_lanes(layers, [l for l in lights.values() if l.get('keep') and l['type'] == 'traffic_light'])
+        for sig in load_signals(full, args.map, PlannerConfig()):
+            x, y, _, _, _ = full.at(sig['line_s'])
+            lanes = approach_lanes(layers, sig['id'])
+            members = []
+            for lid, obeyed in [(i, True) for i in sig['lights']] + [(i, False) for i in sig['other_lights']]:
+                a = assigned.get(lid, {})
+                lane = a.get('lane')
+                members.append(dict(lights[lid], obeyed=obeyed, lane=lane, turns=a.get('turns', []),
+                                    lane_end=None if lane not in lanes else lanes[lane]['end']))
+            signals.append({'id': sig['id'], 'lights': members, 'line_xy': np.array([float(x), float(y)]), 'lane': sig['lane']})
+    live = {'lamps': {}, 'lines': {}, 'signal_label': {}}  # where the live colours are drawn (filled by static_scene)
+    static = static_scene(route, stops, ego_envelope(args.detector_config), args, signals, live)
     static_pub.publish(static)
     node.create_timer(2.0, lambda: static_pub.publish(static))  # for viewers that dropped it before TF existed
-    log.info(f'Route {len(route)} points, stop signs {[l["id"] for l in stops]} from {landmark_file.name}; '
-             'traffic lights are not drawn')
+    log.info(f'Route {len(route)} points, stop signs {[l["id"] for l in stops]}, signals '
+             + ', '.join(f'{sg["id"]} (route lane {sg["lane"]}: lights {[l["id"] for l in sg["lights"] if l["obeyed"]]}, '
+                         f'other lanes {[l["id"] for l in sg["lights"] if not l["obeyed"]]})' for sg in signals)
+             + f' from {landmark_file.name}; live colours from /camera_lidar_bev/traffic_lights/mapped')
 
     latest = {'det': None, 'det_at': None, 'path': None, 'path_at': None, 'state': None, 'state_at': None,
-              'odom': None, 'published': None}
+              'odom': None, 'published': None, 'tl': None, 'tl_at': None}
 
     def now_s():
         return node.get_clock().now().nanoseconds * 1e-9
@@ -331,11 +409,37 @@ def main():
             plan = state.get('plan') or {}
             if plan.get('v'):
                 v3 = plan['v'][min(30, len(plan['v']) - 1)]
-                parts.append(f"{max(0.0, meas.get('vx', 0.0)):.1f}->{v3:.1f} m/s (3 s)")
+                parts.append(f"{max(0.0, meas.get('vx', 0.0)) * 2.2369363:.1f} -> {v3 * 2.2369363:.1f} mph in 3 s")
             lead = state.get('lead')
             if lead:
                 parts.append(f"lead {lead.get('class', '')} {lead.get('gap', 0):.0f} m")
             sc.text('status', (-3.0, 0.0, 0.3), '  '.join(parts), 0.25, (0.92, 0.95, 1.0))
+        if fresh('tl', 1.0):  # live traffic-light colours (tools/traffic_light_mapper.py)
+            lit = {'red': (1.0, 0.08, 0.05), 'yellow': (1.0, 0.8, 0.0), 'green': (0.1, 1.0, 0.3)}
+            for lid, L in latest['tl'].get('lights', {}).items():
+                lamps = live['lamps'].get(int(lid))
+                if lamps is None:
+                    continue
+                c = L['colour']
+                if c in lit:
+                    for size, a in ((1.35, 1.0), (3.2, 0.3)):  # the lamp, larger than drawn, and a wide glow
+                        m = sc.add('traffic_light_live', Marker.SPHERE, lit[c], a, frame='enu', locked=True)
+                        m.pose.position = pt(*(lamps[c] + lamps['face'] * 0.2))
+                        m.scale.x = m.scale.y = m.scale.z = lamps['size'] * size
+                if c != 'unknown':
+                    sc.text('traffic_light_live', lamps['label'], c.upper(), 1.3, lit.get(c, (0.85, 0.85, 0.85)), frame='enu', locked=True)
+            for sid, S in latest['tl'].get('signals', {}).items():
+                c = S['colour']
+                if c not in lit:
+                    continue
+                for at, yaw in live['lines'].get(int(sid), []):
+                    m = sc.add('traffic_light_live', Marker.CUBE, lit[c], 0.95, frame='enu', locked=True)
+                    m.pose.position = pt(*at)
+                    m.pose.orientation.z, m.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
+                    m.scale.x, m.scale.y, m.scale.z = 0.5, args.stop_line_width_m * 2.2, 0.08
+                if int(sid) in live['signal_label']:
+                    sc.text('traffic_light_live', live['signal_label'][int(sid)], f'SIGNAL {sid}: {c.upper()}', 1.4, lit[c],
+                            frame='enu', locked=True)
         scene_pub.publish(sc.out)
         latest['published'] = now_s()
 
@@ -364,6 +468,13 @@ def main():
     node.create_subscription(PathMsg, '/camera_lidar_bev/planner/trajectory', on_path, 2)
     node.create_subscription(String, '/camera_lidar_bev/planner/state', on_state, 2)
     node.create_subscription(Odometry, '/camera_lidar_bev/localization/odometry', on_odometry, 10)
+
+    def on_lights(m):
+        try:
+            latest['tl'], latest['tl_at'] = json.loads(m.data), now_s()
+        except ValueError:
+            pass
+    node.create_subscription(String, '/camera_lidar_bev/traffic_lights/mapped', on_lights, 2)
     node.create_timer(0.1, tick)
     try:
         rclpy.spin(node)

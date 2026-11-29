@@ -5,7 +5,7 @@
 #   4.1.2.1 front mid    (Global Shutter)  -> middle, runs traffic-light color (was 4.1.2.3 until 2026-11-19)
 #   4.1.4.3 front right  (16MP USB)        -> right
 #   Not used here: 4.1.3.4 back left, 4.1.4.4 back right (16MP USB),
-#   4.1.2.2 back (Global Shutter), 4.1.3.2 front narrow (HD USB, ~65 deg).
+#   4.1.2.2 back (Global Shutter), 4.1.3.3 front narrow (HD USB, ~65 deg).
 # The previous HD USB rig is saved in three_camera_bev.yaml.2026-10-16.bak.
 # Sources use /dev/v4l/by-path so they survive /dev/videoN renumbering.
 # Intrinsics, mounting offsets, and yaw angles are initial estimates. Replace

@@ -78,4 +78,29 @@ void SweepAccumulator::build(std::vector<PointXYZI> &points, std::vector<float> 
   }
 }
 
+void SweepAccumulator::refs(std::vector<SweepRef> &out) const {
+  out.clear();
+  if (sweeps_.empty()) return;
+  const auto &newest = sweeps_.back();
+  const Matrix rk = rotation(newest.pose.q);
+  for (const auto &s : sweeps_) {
+    SweepRef r{s.stamp_ns, &s.points, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0},
+               static_cast<float>((newest.stamp_ns - s.stamp_ns) * 1e-9)};
+    if (&s != &newest) {  // as in build(): Rk^T Rj and Rk^T (tj - tk)
+      const Matrix rj = rotation(s.pose.q);
+      for (int a = 0; a < 3; ++a) {
+        double t = 0;
+        for (int b = 0; b < 3; ++b) {
+          double m = 0;
+          for (int c = 0; c < 3; ++c) m += rk[c][a] * rj[c][b];
+          r.newest_from_sweep[a * 4 + b] = static_cast<float>(m);
+        }
+        for (int c = 0; c < 3; ++c) t += rk[c][a] * (s.pose.t[c] - newest.pose.t[c]);
+        r.newest_from_sweep[a * 4 + 3] = static_cast<float>(t);
+      }
+    }
+    out.push_back(r);
+  }
+}
+
 }  // namespace bev_lidar_detection

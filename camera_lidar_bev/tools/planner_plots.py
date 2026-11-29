@@ -27,6 +27,9 @@ def put(img, s, org, scale=0.55, colour=WHITE, thick=1):
     cv2.putText(img, s, org, cv2.FONT_HERSHEY_SIMPLEX, scale, colour, thick, cv2.LINE_AA)
 
 
+MPH = 2.2369363  # m/s -> mph: every speed on screen is in mph (the unit of the speed zones and the DBW bridge)
+
+
 def chart(img, rect, title, series, x_range, min_span, x_label):
     """series: [(xs, ys, colour, name)]; y range from the data with at least min_span, always showing 0."""
     x0, y0, w, h = rect
@@ -97,14 +100,15 @@ def main():
                 t_now = r['stamp']
                 ts = [h[0] - t_now for h in hist]
                 get = lambda i, k: [None if h[i] is None else h[i].get(k) for h in hist]  # noqa: E731
+                mph = lambda xs: [None if x is None else x * MPH for x in xs]  # noqa: E731  speeds shown in mph
                 top = 70
                 lw, rw = int(args.width * 0.62), args.width - int(args.width * 0.62) - 30
                 ch = (args.height - top - 20) // 4
                 xr = (-args.history_s, 0.0)
-                chart(img, (10, top, lw, ch - 8), 'vx forward m/s', [(ts, get(1, 'vx'), CYAN, 'measured'),
-                      (ts, get(3, 'v'), YELLOW, 'plan target +1 s')], xr, 2.0, 'time s')
-                chart(img, (10, top + ch, lw, ch - 8), 'vy left m/s', [(ts, get(1, 'vy'), CYAN, 'measured'),
-                      (ts, get(3, 'vy'), YELLOW, 'planned (0, no slip)')], xr, 0.5, 'time s')
+                chart(img, (10, top, lw, ch - 8), 'vx forward mph', [(ts, mph(get(1, 'vx')), CYAN, 'measured'),
+                      (ts, mph(get(3, 'v')), YELLOW, 'plan target +1 s')], xr, 4.0, 'time s')
+                chart(img, (10, top + ch, lw, ch - 8), 'vy left mph', [(ts, mph(get(1, 'vy')), CYAN, 'measured'),
+                      (ts, mph(get(3, 'vy')), YELLOW, 'planned (0, no slip)')], xr, 1.0, 'time s')
                 chart(img, (10, top + 2 * ch, lw, ch - 8), 'ax forward m/s2', [(ts, get(1, 'ax'), CYAN, 'localization'),
                       (ts, get(2, 'ax'), MAGENTA, 'IMU'), (ts, get(3, 'ax'), YELLOW, 'planned')], xr, 1.0, 'time s')
                 chart(img, (10, top + 3 * ch, lw, ch - 8), 'ay left m/s2', [(ts, get(1, 'ay'), CYAN, 'localization'),
@@ -114,12 +118,12 @@ def main():
                 if p:
                     hr = (0.0, p['t'][-1])
                     ch3 = (args.height - top - 20) // 3
-                    chart(img, (rx, top, rw, ch3 - 8), 'plan: speed m/s', [(p['t'], p['v'], YELLOW, 'v')], hr, 2.0, 'ahead s')
+                    chart(img, (rx, top, rw, ch3 - 8), 'plan: speed mph', [(p['t'], mph(p['v']), YELLOW, 'v')], hr, 4.0, 'ahead s')
                     chart(img, (rx, top + ch3, rw, ch3 - 8), 'plan: ax m/s2', [(p['t'], p['ax'], YELLOW, 'ax')], hr, 1.0, 'ahead s')
                     chart(img, (rx, top + 2 * ch3, rw, ch3 - 8), 'plan: ay m/s2', [(p['t'], p['ay'], YELLOW, 'ay')], hr, 1.0, 'ahead s')
                 meas = r.get('measured') or {}
-                line1 = (f"{r['mode'].replace('_', ' ').upper()}  |  measured vx {meas.get('vx', float('nan')):.2f} m/s  "
-                         f"plan {p['v'][min(10, len(p['v']) - 1)]:.2f} in 1 s, {p['v'][min(30, len(p['v']) - 1)]:.2f} m/s in 3 s  |  cap {r['max_speed']:.2f} m/s"
+                line1 = (f"{r['mode'].replace('_', ' ').upper()}  |  measured {meas.get('vx', float('nan')) * MPH:.1f} mph  "
+                         f"plan {p['v'][min(10, len(p['v']) - 1)] * MPH:.1f} in 1 s, {p['v'][min(30, len(p['v']) - 1)] * MPH:.1f} mph in 3 s  |  cap {r['max_speed'] * MPH:.1f} mph"
                          if p else f"{r['mode'].replace('_', ' ').upper()}  |  not on the mapped route: no plan")
                 put(img, line1, (12, 26), 0.65, YELLOW if p else (80, 80, 255), 2)
                 parts = []
@@ -130,7 +134,7 @@ def main():
                     parts.append(f"stop line #{r['stop']['id']}: {r['stop']['distance']:.1f} m ({r['stop']['state']})")
                 if r.get('lead'):
                     L = r['lead']
-                    parts.append(f"lead {L['class']}: gap {L['gap']:.1f} m (want {L['desired_gap']:.1f}), {L['speed']:.1f} m/s")
+                    parts.append(f"lead {L['class']}: gap {L['gap']:.1f} m (want {L['desired_gap']:.1f}), {L['speed'] * MPH:.1f} mph")
                 if r.get('plan_ms') is not None:
                     parts.append(f"plan {r['plan_ms']:.1f} ms")
                 put(img, '  |  '.join(parts), (12, 52), 0.5)

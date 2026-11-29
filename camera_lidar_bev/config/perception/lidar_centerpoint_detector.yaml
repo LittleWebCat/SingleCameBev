@@ -27,6 +27,7 @@
     # boxes, -7 points isolated boxes, ~2.5x detector time.
     sweeps: 3
     sweep_max_span_s: 0.35
+    gpu_sweep_merge: true  # sweeps kept on the GPU, merged and grouped by pillar there (false: the CPU path)
     pose_predict_max_s: 0.8
     use_imu_gyro: true
     imu_topic: /imu

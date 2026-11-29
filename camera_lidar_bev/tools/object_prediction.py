@@ -125,7 +125,7 @@ def main():
             label.scale.x = label.scale.y = 1.0  # RViz rejects a zero x/y scale even for text
             label.scale.z = 0.5
             label.color.r, label.color.g, label.color.b, label.color.a = r, g, b, 1.0
-            label.text = f'#{tr.id} {speed:.1f} m/s' if moving else f'#{tr.id} parked' if tr.group == 'vehicle' else f'#{tr.id} still'
+            label.text = f'#{tr.id} {speed * 2.2369363:.1f} mph' if moving else f'#{tr.id} parked' if tr.group == 'vehicle' else f'#{tr.id} still'
             if not moving:
                 continue
             line = marker(Marker.LINE_STRIP)

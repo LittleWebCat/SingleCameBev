@@ -6,23 +6,50 @@
 #   4 RViz bridge (TF, route, landmarks)   8 BEV scene markers + RViz (config/rviz/bev_planning_3d.rviz)
 # Parts that are already running are reused and left running. Ctrl+C stops only what this script
 # started. Logs: data/bev3d_<UTC>/. Planning only: nothing commands the vehicle.
+# --tracker also starts the Pure Pursuit path tracker (bev_path_tracking, config/tracking/pure_pursuit.yaml) on the
+# localization poses: /camera_lidar_bev/path_tracking/status (steering_rad, target_speed_mps), the input the DBW bridge
+# (bev_bridge/mila_run.py, branch bridge-actuation) reads. The tracker itself publishes no vehicle commands.
 #
-#   bash tools/run_bev_3d.sh [--map maps/local_gps_recording_002] [--no-plots] [--lanes]
+# --dbw: --tracker, and the planner plans closed loop (--continuity-mps = the cap, --max-accel-mps2 2: continues its own plan instead of
+# restarting from the measured speed each cycle) because the DBW bridge commands the lower of the tracker's and the
+# planner's speed (bev_bridge, branch bridge-planner-speed). Still nothing here commands the vehicle; the bridge does.
+#
+# --max-speed-mph N: the cap of the planner and the path tracker (default 10 mph, both); for comparing with your own
+# driving use about your usual speed. The DBW bridge has its own --max-speed-mph and commands the lowest of the three.
+#
+#   bash tools/run_bev_3d.sh [--map maps/local_gps_recording_002] [--no-plots] [--lanes] [--tracker] [--dbw] [--max-speed-mph N]
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 MAP=maps/local_gps_recording_002
 PLOTS=1
+TRACKER=0
 PRED_ARGS=()
+PLANNER_ARGS=()
+TRACKER_SPEED=()
+DBW=0
+MPS=4.4704
 while [ $# -gt 0 ]; do
   case $1 in
     --map) MAP=$2; shift 2 ;;
     --no-plots) PLOTS=0; shift ;;
     --lanes) PRED_ARGS+=(--lanes); shift ;;
-    -h|--help) sed -n 2,10p "$0"; exit 0 ;;
+    --tracker) TRACKER=1; shift ;;
+    --dbw) TRACKER=1; DBW=1; shift ;;
+    --max-speed-mph) MPS=$(/usr/bin/python3 -c "import sys; v=float(sys.argv[1]); assert 0 < v <= 25, 'max speed must be 0..25 mph'; print(round(v*0.44704, 4))" "$2") || exit 2
+                     PLANNER_ARGS+=(--max-speed-mps "$MPS"); TRACKER_SPEED=(-p preview_speed_mps:=$MPS); shift 2 ;;
+    -h|--help) sed -n 2,20p "$0"; exit 0 ;;
     *) echo "unknown option $1"; exit 2 ;;
   esac
 done
+if [ $DBW = 1 ]; then
+  # Closed loop for the DBW bridge: the plan continues its own speed and may run ahead of the measured speed by up to
+  # the whole cap, so it asks for the wanted speed even while the car's speed hold lags (2 m/s until 2026-11-29 kept
+  # the plan at about 11-13 mph while the car sat at 6.5). Acceleration stays limited (2 m/s^2 here, the bridge's
+  # ramp, the firmware); a plan that assumes a faster car brakes earlier for stop lines, cars ahead and curves.
+  # Stop 1 m before stop lines (0.5 m otherwise): the car responds about 1 s late (2026-11-29).
+  PLANNER_ARGS+=(--continuity-mps "$MPS" --max-accel-mps2 2.0 --stop-margin-m 1.0)
+fi
 
 export PATH=/usr/bin:$PATH
 set +u
@@ -100,11 +127,27 @@ fi
 echo "4/8 RViz bridge"
 running 'tools/[l]ocalization_rviz_bridge.py' && echo "  already running (reused)" || start bridge /usr/bin/python3 tools/localization_rviz_bridge.py --map "$MAP"
 
+if [ $TRACKER = 1 ]; then
+  echo "4b path tracker (Pure Pursuit, for the DBW bridge)"
+  if running 'bev_path_tracking/[p]ath_tracker'; then echo "  already running (reused)"
+  elif [ ! -x install/bev_path_tracking/lib/bev_path_tracking/path_tracker ]; then echo "  ! bev_path_tracking is not built (see docs/path_tracking.md)"
+  else
+    start tracker ros2 run bev_path_tracking path_tracker --ros-args --params-file config/tracking/pure_pursuit.yaml \
+      -p reference_trajectory:=$ROOT/$MAP/gps_alignment/trajectory_enu.csv -p source_mode:=live_localization \
+      -r /camera_lidar_bev/path_tracking/source_pose:=/camera_lidar_bev/localization/odometry "${TRACKER_SPEED[@]}"
+  fi
+fi
+
 echo "5/8 object prediction"
 running 'tools/[o]bject_prediction.py' && echo "  already running (reused)" || start prediction /usr/bin/python3 tools/object_prediction.py --map "$MAP" "${PRED_ARGS[@]}"
 
 echo "6/8 planner + recording"
-running 'tools/[r]oute_planner.py' && echo "  already running (reused)" || start planner /usr/bin/python3 tools/route_planner.py --map "$MAP"
+if running 'tools/[r]oute_planner.py'; then
+  echo "  already running (reused)"
+  [ ${#PLANNER_ARGS[@]} -gt 0 ] && echo "  ! --dbw: the running planner keeps its own settings; restart it for closed-loop planning"
+else
+  start planner /usr/bin/python3 tools/route_planner.py --map "$MAP" "${PLANNER_ARGS[@]}"
+fi
 
 if [ $PLOTS = 1 ]; then
   echo "7/8 planner charts"

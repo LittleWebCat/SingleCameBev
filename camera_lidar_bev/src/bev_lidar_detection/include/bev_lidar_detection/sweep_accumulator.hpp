@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bev_lidar_detection/centerpoint_detector.hpp"
 #include "bev_lidar_detection/detector.hpp"
 
 #include <array>
@@ -30,6 +31,11 @@ class SweepAccumulator {
 
   // Merged cloud in the newest sweep's frame and per-point ages. Empty if no sweeps.
   void build(std::vector<PointXYZI> &points, std::vector<float> &ages) const;
+
+  // The same sweeps without copying their points, for CenterPointDetector::infer_sweeps (merged on the GPU):
+  // each sweep's stamp as its key, its points, the newest frame <- sweep transform and its age. The references
+  // stay valid until the next add() or clear().
+  void refs(std::vector<SweepRef> &out) const;
 
   // Replaces the stored pose of the sweep stamped within 1 ms of stamp_ns (e.g. a predicted
   // pose by the odometry's own estimate once it arrives). Returns false if none matches.

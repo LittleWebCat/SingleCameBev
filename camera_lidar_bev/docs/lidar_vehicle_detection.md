@@ -27,6 +27,26 @@ The [10-second live check](../evaluation/lidar_vehicle_live_001.json) observed 2
 
 The pinned model accepts at most 10,000 occupied pillars, each holding up to 32 points. The captured benchmark scan occupied 10,865 pillars; 865 were truncated. Diagnostics report input, accepted and truncated pillar counts. This capacity and KITTI-to-Ouster differences can affect detection quality; the checks establish software behavior, not physical size accuracy.
 
+## Multi-sweep speed (CenterPoint)
+
+With `sweeps: 3` the older scans are kept on the GPU (each scan uploaded once), moved into the newest scan's frame
+and grouped by pillar in CUDA (`src/centerpoint_gpu_pillars.cu`); the pillar feature kernel runs one warp per pillar
+(`src/centerpoint_vfe.cu`). `gpu_sweep_merge: false` in `config/perception/lidar_centerpoint_detector.yaml` keeps the
+earlier CPU merge. Measured 2026-11-28 on the Thor, recording camera_lidar_20261010 (1,680 scans, 2048x10, about
+600k points with 3 scans), `centerpoint_sweep_eval engine scans_dir out.jsonl SWEEPS 0.35 gpu|cpu`:
+
+| Sweeps | Before (CPU merge, earlier kernel) | Now | 95th percentile now |
+| --- | --- | --- | --- |
+| 1 | 16.3 ms | 6.3 ms | 8.0 ms |
+| 3 (live) | 47.2 ms | 9.9 ms | 13.8 ms |
+| 5 | 55.8 ms | 11.3 ms | 16.7 ms |
+
+Point preparation went from 16.6 to 0.6 ms and the feature kernel plus network from 23.4 to 8.3 ms (Nsight Systems:
+the earlier kernel was 84 % of the GPU time). Detections are unchanged: 99.94 % of the boxes at score >= 0.3 match
+the CPU path (99 % within 0.5 mm and 0.0005 in score; the rest score 0.30-0.34, at the cut-off, from single-precision
+transforms moving a few points into a neighbouring pillar). The live node on a replay of the same recording (3
+sweeps, simulated clock): 10.9 ms median, 15.2 ms 95th percentile, against 28.1 ms with the CPU merge.
+
 ## Coordinates and outputs
 
 The detector consumes `/points`, uses the actual driver transform to express raw `os_lidar` points in `os_sensor`, and preserves the scan header on its results. It excludes the same measured vehicle/mount envelope used by the ground processor: `x = [-2.131, 2.350] m`, `y = [-0.905, 0.885] m`, `z = [-1.800, 0.000] m`. Mirrors remain outside that mask. New results replace old footprints; empty or stale inputs clear the display.

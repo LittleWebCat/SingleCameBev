@@ -3,8 +3,12 @@
 
 Serves a local page (127.0.0.1 only) with the saved map flattened to a top-down density image,
 the mapped route, and every landmark from MAP/landmarks/landmarks.json (estimated stop lines
-included). Click a landmark or tick it in the list to keep/drop it; Save writes
-MAP/landmarks/landmarks_reviewed.json (the original file is never changed).
+included), with the HD map's curbs, lane lines, stop lines and intersections drawn faintly when
+MAP/hdmap/hdmap3d_enu.json exists. It starts from the saved review if there is one. Click a landmark or tick it in
+the list to keep/drop it. "Add traffic light" places a light the mapping missed: click its spot on the map; its
+height is the given height above the road (default: the median of the kept lights). Added lights are marked
+'manual' and can be removed again. Save writes MAP/landmarks/landmarks_reviewed.json (landmarks.json is never
+changed; manual lights are kept in the reviewed file across saves).
 
   /usr/bin/python3 tools/review_landmarks.py [--map maps/local_gps_recording_002] [--port 8090]
 """
@@ -65,11 +69,51 @@ def build_data(map_dir, cell_m=0.5):
         if not l['confirmed']:
             l['suspect'] = (l['suspect'] + '; ' if l['suspect'] else '') + f"only {l['sightings']} sighting(s)"
         l['keep'] = bool(l['confirmed'] and not l['suspect'])
+    reviewed = map_dir / 'landmarks/landmarks_reviewed.json'
+    if reviewed.exists():  # start from the saved choices, including lights added by hand
+        saved = json.loads(reviewed.read_text())['landmarks']
+        keep = {l['id']: bool(l.get('keep')) for l in saved}
+        for l in lm:
+            l['keep'] = keep.get(l['id'], l['keep'])
+        lm += [dict(l, suspect='') for l in saved if l.get('manual')]
+    lane_of = {}
+    if (map_dir / 'hdmap/hdmap3d_enu.json').exists():  # which lane each kept light controls (planner_core)
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from planner_core import approach_lanes, assign_light_lanes
+        layers = json.loads((map_dir / 'hdmap/hdmap3d_enu.json').read_text())['layers']
+        kept_lights = [l for l in lm if l['type'] == 'traffic_light' and l['keep'] and l['position_enu_m'][2] is not None]
+        for lid, a in assign_light_lanes(layers, kept_lights).items():
+            if a['lane'] is not None:
+                end = approach_lanes(layers, a['intersection'])[a['lane']]['end']
+                lane_of[lid] = {'lane': a['lane'], 'turns': a['turns'], 'end': [round(float(v), 2) for v in end]}
+    for l in lm:
+        l['controls'] = lane_of.get(l['id'])
+    heights = [l['position_enu_m'][2] - road_z(route, *l['position_enu_m'][:2]) for l in lm
+               if l['type'] == 'traffic_light' and l['keep'] and not l.get('manual')]
+    hd_lines = []
+    hd = map_dir / 'hdmap/hdmap3d_enu.json'
+    if hd.exists():
+        layers = json.loads(hd.read_text())['layers']
+        for name in ('curb', 'lane_line', 'stop_line', 'crosswalk', 'intersection'):
+            for e in layers.get(name, []):
+                pts = [p[:2] for p in e['points']] + ([e['points'][0][:2]] if e.get('closed') else [])
+                hd_lines.append({'kind': name, 'pts': np.round(pts, 2).tolist()})
     step = max(1, len(route) // 1500)
     return {'cell_m': cell_m, 'origin': [float(x0), float(y0)], 'width': int(w), 'height': int(h),
             'cells': occupied.tolist(), 'density': density.tolist(),
             'route': np.stack([route['x_m'][::step], route['y_m'][::step]], 1).round(2).tolist(),
-            'landmarks': lm, 'map': map_dir.name, 'stats': doc.get('stats', {})}
+            'landmarks': lm, 'map': map_dir.name, 'stats': doc.get('stats', {}), 'hd': hd_lines,
+            'light_height_m': round(float(np.median(heights)), 1) if heights else 5.5}
+
+
+GROUND_FROM_ROUTE_M = -1.7  # the route is the LiDAR's path; the road is ~1.7 m below it
+
+
+def road_z(route, x, y):
+    """Road height (enu) near (x, y): the nearest route point's height minus the LiDAR mounting height."""
+    i = int(np.argmin(np.hypot(route['x_m'] - x, route['y_m'] - y)))
+    return float(route['z_m'][i]) + GROUND_FROM_ROUTE_M
 
 
 PAGE = r'''<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -89,13 +133,17 @@ table{width:100%;border-collapse:collapse;font-size:12.5px}th,td{padding:6px 8px
 th{position:sticky;top:0;background:var(--panel);font-weight:600;color:var(--muted)}tr.sel{outline:2px solid var(--accent);outline-offset:-2px}
 tr.dropped td{opacity:.5}.tag{font-size:11px;color:var(--drop)}.legend{position:absolute;left:12px;bottom:12px;background:rgba(14,17,22,.85);color:#e6e9ee;padding:8px 10px;border-radius:6px;font-size:12px;line-height:1.6}
 #status{font-size:12px;color:var(--muted);margin-top:8px;min-height:1.2em}
+button.on{background:#7b3fe4;color:#fff;border-color:#7b3fe4}input{font:inherit;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:4px;padding:2px 4px}
 </style></head><body>
 <div id="mapwrap"><canvas id="c"></canvas>
-<div class="legend">⬢ red: stop sign &nbsp; ● yellow: traffic light &nbsp; ▬ white: estimated stop line<br>
-solid = keep, hollow + ✕ = drop · drag to pan, wheel to zoom, click to toggle</div></div>
+<div class="legend">⬢ red: stop sign &nbsp; ● yellow: traffic light (purple ring: added by hand) &nbsp; ▬ white: estimated stop line<br>
+faint: HD map (curbs, lanes, stop lines, intersections) · dashed yellow: the lane a kept light controls (after Save + reload)<br>solid = keep, hollow + ✕ = drop · 
+drag to pan, wheel to zoom, click to toggle · <b>Add traffic light</b>, then click its spot</div></div>
 <div id="side"><header><h1>Landmark review</h1><div class="sub" id="sub"></div>
 <div class="bar"><button id="confirmedOnly">Keep confirmed, drop suspects</button><button id="all">Keep all</button>
-<button id="none">Drop all</button><button class="primary" id="save">Save</button></div><div id="status"></div></header>
+<button id="none">Drop all</button><button class="primary" id="save">Save</button></div>
+<div class="bar"><button id="addLight">Add traffic light</button><label class="sub">height above road
+<input id="addH" type="number" step="0.1" min="1" max="10" style="width:5em"> m</label></div><div id="status"></div></header>
 <div id="list"><table><thead><tr><th>Keep</th><th>ID</th><th>Type</th><th>Seen</th><th>Spread</th><th>Notes</th></tr></thead><tbody id="rows"></tbody></table></div></div>
 <script>
 const D = __DATA__;
@@ -116,6 +164,10 @@ function octagon(x, y, r) {ctx.beginPath(); for (let k = 0; k < 8; k++) {const a
 function draw() {
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#0e1116'; ctx.fillRect(0, 0, cv.width, cv.height);
   ctx.imageSmoothingEnabled = false; ctx.drawImage(mapImg, view.x, view.y, D.width * view.s, D.height * view.s);
+  const HDC = {curb: 'rgba(255,90,90,.45)', lane_line: 'rgba(230,230,230,.35)', stop_line: 'rgba(255,255,255,.8)',
+               crosswalk: 'rgba(230,120,255,.4)', intersection: 'rgba(0,220,220,.45)'};
+  (D.hd || []).forEach(e => {ctx.strokeStyle = HDC[e.kind]; ctx.lineWidth = (e.kind === 'stop_line' ? 2 : 1) * devicePixelRatio; ctx.beginPath();
+    e.pts.forEach((p, i) => {const [x, y] = toScreen(p[0], p[1]); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);}); ctx.stroke();});
   ctx.strokeStyle = 'rgba(60,220,90,.9)'; ctx.lineWidth = 2 * devicePixelRatio; ctx.beginPath();
   D.route.forEach((p, i) => {const [x, y] = toScreen(p[0], p[1]); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);}); ctx.stroke();
   const r = Math.max(5, Math.min(14, view.s * 1.4)) * devicePixelRatio;
@@ -128,6 +180,10 @@ function draw() {
     if (l.keep) {ctx.fillStyle = col; ctx.fill(); ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5 * devicePixelRatio; ctx.stroke();}
     else {ctx.strokeStyle = col; ctx.lineWidth = 2 * devicePixelRatio; ctx.stroke(); ctx.beginPath(); ctx.moveTo(x - r * .6, y - r * .6); ctx.lineTo(x + r * .6, y + r * .6);
       ctx.moveTo(x + r * .6, y - r * .6); ctx.lineTo(x - r * .6, y + r * .6); ctx.stroke();}
+    if (l.controls && l.keep) {const [ex, ey] = toScreen(l.controls.end[0], l.controls.end[1]); ctx.strokeStyle = 'rgba(255,204,0,.8)';
+      ctx.lineWidth = 1.5 * devicePixelRatio; ctx.setLineDash([4 * devicePixelRatio, 3 * devicePixelRatio]); ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(ex, ey); ctx.stroke();
+      ctx.setLineDash([]); ctx.beginPath(); ctx.arc(ex, ey, 3 * devicePixelRatio, 0, 2 * Math.PI); ctx.fillStyle = 'rgba(255,204,0,.9)'; ctx.fill();}
+    if (l.manual) {ctx.strokeStyle = '#b04cff'; ctx.lineWidth = 3 * devicePixelRatio; ctx.beginPath(); ctx.arc(x, y, r * 1.25, 0, 2 * Math.PI); ctx.stroke();}
     if (sel === l.id) {ctx.strokeStyle = '#4c9bff'; ctx.lineWidth = 3 * devicePixelRatio; ctx.beginPath(); ctx.arc(x, y, r * 1.6, 0, 2 * Math.PI); ctx.stroke();}
     ctx.fillStyle = '#fff'; ctx.font = `${11 * devicePixelRatio}px system-ui`; ctx.fillText(l.id, x + r + 2, y - r * .3);
   });
@@ -136,16 +192,30 @@ function rows() {
   document.getElementById('rows').innerHTML = L.map(l => `<tr data-id="${l.id}" class="${l.keep ? '' : 'dropped'} ${sel === l.id ? 'sel' : ''}">
    <td><input type="checkbox" ${l.keep ? 'checked' : ''} aria-label="keep landmark ${l.id}"></td><td>${l.id}</td>
    <td>${l.type === 'stop_sign' ? 'Stop sign' : 'Traffic light'}</td><td>${l.sightings}</td><td>${l.spread_m} m</td>
-   <td>${l.cameras.join(', ')}<br>height ${l.position_enu_m[2]} m${l.suspect ? `<br><span class="tag">${l.suspect}</span>` : ''}</td></tr>`).join('');
+   <td>${l.manual ? `added by hand, ${l.height_above_road_m} m above the road <button data-remove="${l.id}">Remove</button>`
+      : `${l.cameras.join(', ')}<br>height ${l.position_enu_m[2]} m`}${l.controls ? `<br>controls lane ${l.controls.lane} (${l.controls.turns.join('/')})` : ''}${l.suspect ? `<br><span class="tag">${l.suspect}</span>` : ''}</td></tr>`).join('');
   const k = L.filter(l => l.keep);
   document.getElementById('sub').textContent = `${D.map}: keeping ${k.filter(l => l.type === 'stop_sign').length} stop signs and ${k.filter(l => l.type === 'traffic_light').length} traffic lights of ${L.length} candidates`;
 }
 function refresh() {rows(); draw();}
-document.getElementById('rows').addEventListener('click', e => {const tr = e.target.closest('tr'); if (!tr) return; const l = L[+tr.dataset.id];
-  if (e.target.type === 'checkbox') l.keep = e.target.checked; sel = l.id; refresh();});
+document.getElementById('rows').addEventListener('click', e => {const tr = e.target.closest('tr'); if (!tr) return;
+  if (e.target.dataset.remove) {const k = L.findIndex(l => l.id === +e.target.dataset.remove); L.splice(k, 1); sel = null; refresh();
+    document.getElementById('status').textContent = 'Removed (not saved yet)'; return;}
+  const l = L.find(l => l.id === +tr.dataset.id); if (e.target.type === 'checkbox') l.keep = e.target.checked; sel = l.id; refresh();});
 let drag = null, moved = false;
 cv.addEventListener('mousedown', e => {drag = [e.clientX, e.clientY]; moved = false; cv.style.cursor = 'grabbing';});
-addEventListener('mouseup', e => {cv.style.cursor = 'grab'; if (drag && !moved) {const b = cv.getBoundingClientRect(), px = (e.clientX - b.left) * devicePixelRatio, py = (e.clientY - b.top) * devicePixelRatio;
+const fromScreen = (px, py) => [D.origin[0] + (px - view.x) / view.s * D.cell_m, D.origin[1] + (D.height - (py - view.y) / view.s) * D.cell_m];
+let adding = false; const addBtn = document.getElementById('addLight'), addH = document.getElementById('addH'); addH.value = D.light_height_m;
+addBtn.onclick = () => {adding = !adding; addBtn.classList.toggle('on', adding); cv.style.cursor = adding ? 'crosshair' : 'grab';
+  document.getElementById('status').textContent = adding ? 'Click where the traffic light is (its pole / signal head)' : '';};
+addEventListener('mouseup', e => {cv.style.cursor = adding ? 'crosshair' : 'grab'; if (drag && !moved && adding) {const b = cv.getBoundingClientRect(),
+    [x, y] = fromScreen((e.clientX - b.left) * devicePixelRatio, (e.clientY - b.top) * devicePixelRatio), id = Math.max(999, ...L.map(l => l.id)) + 1, h = +addH.value || D.light_height_m;
+  L.push({id, type: 'traffic_light', confirmed: true, manual: true, position_enu_m: [+x.toFixed(2), +y.toFixed(2), null], height_above_road_m: h,
+          sightings: 0, spread_m: 0, cameras: ['manual'], keep: true, suspect: ''});
+  adding = false; addBtn.classList.remove('on'); cv.style.cursor = 'grab'; sel = id; refresh();
+  document.getElementById('status').textContent = `Added traffic light #${id} at ${x.toFixed(1)}, ${y.toFixed(1)} (${h} m above the road). Save to keep it.`;
+  drag = null; return;}
+  if (drag && !moved) {const b = cv.getBoundingClientRect(), px = (e.clientX - b.left) * devicePixelRatio, py = (e.clientY - b.top) * devicePixelRatio;
   let best = null, bd = 18 * devicePixelRatio; L.forEach(l => {const [x, y] = toScreen(...l.position_enu_m); const d = Math.hypot(x - px, y - py); if (d < bd) {bd = d; best = l;}});
   if (best) {best.keep = !best.keep; sel = best.id; refresh(); document.querySelector(`tr[data-id="${best.id}"]`)?.scrollIntoView({block: 'nearest'});}} drag = null;});
 addEventListener('mousemove', e => {if (!drag) return; const dx = e.clientX - drag[0], dy = e.clientY - drag[1]; if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
@@ -157,7 +227,8 @@ document.getElementById('confirmedOnly').onclick = () => setAll(l => l.confirmed
 document.getElementById('all').onclick = () => setAll(() => true);
 document.getElementById('none').onclick = () => setAll(() => false);
 document.getElementById('save').onclick = async () => {const st = document.getElementById('status'); st.textContent = 'Saving…';
-  try {const r = await fetch('/save', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(L.map(l => ({id: l.id, keep: l.keep})))});
+  try {const r = await fetch('/save', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(L.map(l => l.manual ? {id: l.id, keep: l.keep, manual: true, x: l.position_enu_m[0], y: l.position_enu_m[1],
+      height_above_road_m: l.height_above_road_m} : {id: l.id, keep: l.keep}))});
     const j = await r.json(); st.textContent = r.ok ? `Saved ${j.kept} kept landmarks to ${j.file}` : `Save failed: ${j.error}`;} catch (err) {st.textContent = 'Save failed: ' + err;}};
 addEventListener('resize', fit); rows(); fit();
 </script></body></html>'''
@@ -169,6 +240,7 @@ def main():
     parser.add_argument('--port', type=int, default=8090)
     args = parser.parse_args()
     data = build_data(args.map)
+    route = np.genfromtxt(args.map / 'gps_alignment/trajectory_enu.csv', delimiter=',', names=True)
     page = PAGE.replace('__DATA__', json.dumps(data)).encode()
     out = args.map / 'landmarks/landmarks_reviewed.json'
 
@@ -190,15 +262,27 @@ def main():
             if self.path != '/save':
                 return self.reply(404, b'{}')
             try:
-                choices = {int(c['id']): bool(c['keep']) for c in json.loads(self.rfile.read(int(self.headers['Content-Length'])))}
+                body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                choices = {int(c['id']): bool(c['keep']) for c in body}
                 source = json.loads((args.map / 'landmarks/landmarks.json').read_text())
                 for l in source['landmarks']:
                     l['keep'] = choices.get(l['id'], False)
+                ids = {l['id'] for l in source['landmarks']}
+                now = datetime.now(timezone.utc).isoformat(timespec='seconds')
+                for c in body:  # traffic lights added by hand
+                    if not c.get('manual') or int(c['id']) in ids:
+                        continue
+                    x, y, h = float(c['x']), float(c['y']), float(c['height_above_road_m'])
+                    source['landmarks'].append({'id': int(c['id']), 'type': 'traffic_light', 'confirmed': True, 'manual': True,
+                                                'position_enu_m': [round(x, 2), round(y, 2), round(road_z(route, x, y) + h, 2)],
+                                                'height_above_road_m': h, 'sightings': 0, 'spread_m': 0.0, 'cameras': ['manual'],
+                                                'best_score': None, 'keep': bool(c['keep']), 'added_utc': c.get('added_utc', now)})
                 source['reviewed_utc'] = datetime.now(timezone.utc).isoformat(timespec='seconds')
                 source['review'] = 'keep flags chosen in tools/review_landmarks.py; only kept landmarks should be used'
                 out.write_text(json.dumps(source, indent=2) + '\n')
                 kept = sum(l['keep'] for l in source['landmarks'])
-                print(f'Saved {kept} kept of {len(source["landmarks"])} to {out}', flush=True)
+                manual = [l['id'] for l in source['landmarks'] if l.get('manual')]
+                print(f'Saved {kept} kept of {len(source["landmarks"])} to {out}' + (f' (added by hand: {manual})' if manual else ''), flush=True)
                 self.reply(200, json.dumps({'kept': kept, 'file': str(out.relative_to(ROOT))}).encode())
             except Exception as e:  # report to the page
                 self.reply(400, json.dumps({'error': str(e)}).encode())

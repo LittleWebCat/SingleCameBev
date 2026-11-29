@@ -74,6 +74,12 @@ bash camera_lidar_bev/tools/run_light_camera_test.sh
 
 Ctrl+C after the signalized intersections prints the measured detection rate by distance for wide, narrow and both.
 
+### Far vehicles at intersections (test plan)
+
+The LiDAR detector reaches 51 m. [Far-vehicle camera test plan](docs/far_vehicle_camera_test_plan.md): the side cameras
+watch both directions when waiting on a T-junction's side road (about 70 m), the narrow camera the opposite lane at
+four-way intersections (114-120 m); coverage from `python3 tools/intersection_camera_coverage.py`.
+
 ### Prediction on any PC
 
 **Object prediction can be developed on any PC** without ROS: the tracking/prediction code, two recorded drives of

@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""Live speed monitor for DBW drives: real speed, the bridge's command, the planner's speed and the limit of this zone.
+
+One window, last --history-s seconds, all in mph:
+  red     real (measured) speed (localization, the planner's rear-axle fit)
+  green   planner speed the bridge uses (its planned speed at the command's effect time) -- else the plan's speed in 1 s
+  yellow  speed the DBW bridge commands (bev_dbw_bridge last_output; only while it sends commands)
+  magenta speed limit here: the planner cap and this stretch's speed zone (MAP/speed_zones.json); dashed: cap only
+  shaded background: the bridge is ACTUATED (hardware, not dry run) and ENGAGED (ready, commanding);
+  dark red background: stop latched.
+Top line: now values, mode, zone, bridge state; bottom: how far the car lags the command while engaged.
+Logs every update to data/speed_monitor_<UTC>.csv (time, route position, measured / commanded / planner /
+tracker / limit / zone speeds, mode, bridge state, engaged). Read-only: subscribes to /camera_lidar_bev/planner/state,
+/bev_dbw/bridge_status and /camera_lidar_bev/path_tracking/status; commands nothing. q or Esc quits.
+
+  source /opt/ros/jazzy/setup.bash && source install/setup.bash
+  /usr/bin/python3 tools/speed_monitor.py [--history-s 60] [--no-window]
+"""
+import argparse
+from collections import deque
+import csv
+from datetime import datetime, timezone
+import json
+import math
+from pathlib import Path
+import time
+
+import cv2
+import numpy as np
+import rclpy
+from std_msgs.msg import String
+
+ROOT = Path(__file__).resolve().parents[1]
+MPH = 2.2369363
+WHITE, GREEN, YELLOW, RED, GREY, CYAN = (235, 235, 235), (90, 220, 90), (0, 215, 255), (60, 60, 255), (90, 90, 90), (255, 220, 0)
+MAGENTA = (255, 90, 255)
+FIELDS = ['wall_time', 'route_s_m', 'measured_mph', 'commanded_mph', 'planner_mph', 'tracker_mph', 'limit_mph',
+          'zone_mph', 'cap_mph', 'mode', 'bridge_state', 'actuated', 'engaged', 'stop_latched']
+
+
+def put(img, text, org, scale=.55, colour=WHITE, thick=1):
+    cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, scale, colour, thick, cv2.LINE_AA)
+
+
+def mph(v):
+    return None if v is None or not isinstance(v, (int, float)) or not math.isfinite(v) else v*MPH
+
+
+def sample(latest, now):
+    """One row from the newest planner / bridge / tracker messages (None where a source is missing or stale)."""
+    plan, bridge, tracker = (latest.get(k) if now-latest.get(k+'_at', -1e9) < 1. else None for k in ('plan', 'bridge', 'tracker'))
+    row = dict(wall_time=round(now, 3))
+    if plan:
+        meas = plan.get('measured') or {}
+        row['measured_mph'] = mph(max(0., meas.get('vx', 0.))) if meas else None
+        row['route_s_m'] = plan.get('route_s')
+        row['mode'] = plan.get('mode')
+        v = (plan.get('plan') or {}).get('v') or []
+        row['planner_mph'] = mph(v[min(10, len(v)-1)]) if v else None   # the plan's speed in 1 s
+        row['cap_mph'] = mph(plan.get('max_speed'))
+        row['zone_mph'] = mph(plan.get('zone_limit'))
+        row['limit_mph'] = mph(plan.get('speed_limit', plan.get('max_speed')))
+    if tracker:
+        row['tracker_mph'] = mph(tracker.get('target_speed_mps'))
+    if bridge:
+        out = bridge.get('last_output') or {}
+        row['actuated'] = bridge.get('dry_run') is False
+        row['engaged'] = bool(bridge.get('ready')) and not bridge.get('stop_latched')
+        row['stop_latched'] = bool(bridge.get('stop_latched'))
+        row['bridge_state'] = bridge.get('state')
+        if row['engaged']:
+            row['commanded_mph'] = out.get('speed_mph')
+            planner = bridge.get('planner') or {}
+            if planner.get('speed_mph') is not None:
+                row['planner_mph'] = planner['speed_mph']   # what the bridge used: the plan at the effect time
+    return row
+
+
+def draw(rows, history_s, width=1300, height=620):
+    img = np.full((height, width, 3), 22, np.uint8)
+    left, right, top, bottom = 60, width-20, 70, height-60
+    if not rows:
+        put(img, 'waiting for /camera_lidar_bev/planner/state ...', (left, height//2), .8)
+        return img
+    now = rows[-1]['wall_time']
+    vmax = max([25.]+[r.get(k) or 0 for r in rows for k in ('measured_mph', 'commanded_mph', 'planner_mph', 'limit_mph')])
+    vmax = 5*math.ceil(vmax/5)
+    X = lambda t: int(left+(right-left)*(1-(now-t)/history_s))
+    Y = lambda v: int(bottom-(bottom-top)*min(max(v, 0), vmax)/vmax)
+    for r0, r1 in zip(rows, rows[1:]):  # engaged / latched background
+        if r0.get('stop_latched'):
+            cv2.rectangle(img, (X(r0['wall_time']), top), (X(r1['wall_time'])+1, bottom), (30, 25, 70), -1)
+        elif r0.get('engaged') and r0.get('actuated'):
+            cv2.rectangle(img, (X(r0['wall_time']), top), (X(r1['wall_time'])+1, bottom), (55, 45, 25), -1)
+        elif r0.get('engaged'):  # dry run
+            cv2.rectangle(img, (X(r0['wall_time']), top), (X(r1['wall_time'])+1, bottom), (40, 40, 40), -1)
+    for v in range(0, int(vmax)+1, 5):
+        cv2.line(img, (left, Y(v)), (right, Y(v)), (45, 45, 45), 1)
+        put(img, f'{v}', (15, Y(v)+5), .45, GREY)
+    for s in range(0, int(history_s)+1, 10):
+        put(img, f'-{s}s', (X(now-s)-15, bottom+20), .4, GREY)
+
+    def line(key, colour, thick=2, dashed=False):
+        pts = [(X(r['wall_time']), Y(r[key])) for r in rows if r.get(key) is not None]
+        for k, (a, b) in enumerate(zip(pts, pts[1:])):
+            if b[0]-a[0] > 40:
+                continue  # gap in the data
+            if dashed and k % 2:
+                continue
+            cv2.line(img, a, b, colour, thick, cv2.LINE_AA)
+    line('cap_mph', MAGENTA, 1, dashed=True)
+    line('limit_mph', MAGENTA, 2)
+    line('commanded_mph', YELLOW, 1)
+    line('planner_mph', GREEN, 2)
+    line('measured_mph', RED, 3)
+    r = rows[-1]
+    f = lambda v: '  -  ' if v is None else f'{v:5.1f}'
+    state = ('STOP LATCHED' if r.get('stop_latched') else
+             ('ENGAGED (actuated)' if r.get('actuated') else 'engaged (dry run)') if r.get('engaged') else
+             str(r.get('bridge_state') or 'no bridge'))
+    put(img, f"real {f(r.get('measured_mph'))}   planner {f(r.get('planner_mph'))}   commanded {f(r.get('commanded_mph'))}"
+             f"   limit {f(r.get('limit_mph'))}   (zone {f(r.get('zone_mph'))}, cap {f(r.get('cap_mph'))})  mph", (left, 28), .62)
+    s = r.get('route_s_m')
+    put(img, f"mode {r.get('mode') or '-'}   route {'-' if s is None else f'{s:.0f} m'}   bridge: {state}", (left, 55), .55,
+        RED if r.get('stop_latched') else CYAN if r.get('engaged') else GREY)
+    eng = [x for x in rows if x.get('engaged') and x.get('measured_mph') is not None and x.get('commanded_mph') is not None]
+    if eng:
+        lag = sorted(x['commanded_mph']-x['measured_mph'] for x in eng)
+        put(img, f'engaged: command - real median {lag[len(lag)//2]:+.1f}, max {lag[-1]:+.1f} mph', (left, height-15), .5, GREY)
+    for k, (name, colour) in enumerate((('real speed', RED), ('planner', GREEN), ('commanded', YELLOW), ('limit (zone/cap)', MAGENTA))):
+        put(img, name, (right-580+k*140, height-15), .5, colour)
+    return img
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--history-s', type=float, default=60.)
+    parser.add_argument('--rate', type=float, default=10., help='updates (and CSV rows) per second')
+    parser.add_argument('--no-window', action='store_true', help='log the CSV only')
+    parser.add_argument('--out', type=Path, help='default: data/speed_monitor_<UTC>.csv')
+    args = parser.parse_args()
+    out = args.out or ROOT/'data'/f"speed_monitor_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.csv"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    rclpy.init()
+    node = rclpy.create_node('speed_monitor')
+    latest = {}
+
+    def keep(key):
+        def cb(m):
+            try:
+                latest[key], latest[key+'_at'] = json.loads(m.data), time.time()
+            except ValueError:
+                pass
+        return cb
+    node.create_subscription(String, '/camera_lidar_bev/planner/state', keep('plan'), 5)
+    node.create_subscription(String, '/bev_dbw/bridge_status', keep('bridge'), 5)
+    node.create_subscription(String, '/camera_lidar_bev/path_tracking/status', keep('tracker'), 5)
+    rows = deque()
+    title = 'speed monitor (q quits)'
+    node.get_logger().info(f'logging to {out}')
+    with out.open('w', newline='') as f:
+        table = csv.DictWriter(f, fieldnames=FIELDS, extrasaction='ignore')
+        table.writeheader()
+        next_t = time.time()
+        try:
+            while rclpy.ok():
+                rclpy.spin_once(node, timeout_sec=.01)
+                now = time.time()
+                if now < next_t:
+                    continue
+                next_t = now+1/args.rate
+                if latest.get('plan') is not None:
+                    row = sample(latest, now)
+                    rows.append(row)
+                    table.writerow({k: (round(v, 3) if isinstance(v, float) else v) for k, v in row.items()})
+                    while rows and now-rows[0]['wall_time'] > args.history_s:
+                        rows.popleft()
+                if not args.no_window:
+                    cv2.imshow(title, draw(list(rows), args.history_s))
+                    if cv2.waitKey(1) & 0xFF in (ord('q'), 27):
+                        break
+        except KeyboardInterrupt:
+            pass
+        finally:
+            cv2.destroyAllWindows()
+            node.destroy_node()
+            rclpy.try_shutdown()
+    print(f'logged {out}')
+
+
+if __name__ == '__main__':
+    main()

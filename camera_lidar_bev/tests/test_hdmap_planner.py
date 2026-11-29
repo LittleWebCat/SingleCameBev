@@ -118,11 +118,94 @@ class PlannerCoreTest(unittest.TestCase):
         self.assertIsNone(pl.conflict)
 
     def test_emergency_braking_only_when_needed(self):
-        pl = RoutePlanner(self.route, [], PlannerConfig())
-        close = pl.plan(20.0, 0.0, 4.4, (2.0, 0.0, 'car'))
-        far = pl.plan(20.0, 0.0, 4.4, (25.0, 0.0, 'car'))
+        close = RoutePlanner(self.route, [], PlannerConfig()).plan(20.0, 0.0, 4.4, (2.0, 0.0, 'car'))
+        far = RoutePlanner(self.route, [], PlannerConfig()).plan(20.0, 0.0, 4.4, (25.0, 0.0, 'car'))  # fresh: no carried accel
         self.assertLess(close['ax'][0], -PlannerConfig().max_decel_mps2 - 0.1)
         self.assertGreaterEqual(far['ax'][0], -PlannerConfig().max_decel_mps2)
+
+
+class ClutterTest(unittest.TestCase):
+    """Roadside clutter the driver drives through (2026-11-29): floating boxes, still objects beside the path."""
+    def setUp(self):
+        xs = np.arange(0, 300, 1.0)
+        self.route = Route(np.c_[xs, np.zeros_like(xs), np.zeros_like(xs)])  # LiDAR at z 0: road at -1.9
+
+    def person(self, x, y, bottom=0.0):  # bottom: box bottom above the road, m
+        return (x, y, -1.9 + bottom + 0.85, 0.6, 0.6, 'person', 0.8, 0.0, 1.7)
+
+    def lead(self, pl, objs, frames=10, s_ego=20.0):
+        out = None
+        for k in range(frames):
+            out = pl.lead_vehicle(k * 0.05, objs, s_ego, now=k * 0.05, v_ego=5.0)
+        return out
+
+    def test_standing_in_lane_is_a_lead(self):
+        self.assertIsNotNone(self.lead(RoutePlanner(self.route, [], PlannerConfig()), [self.person(40.0, 0.3)]))
+
+    def test_floating_box_is_not(self):
+        pl = RoutePlanner(self.route, [], PlannerConfig())
+        self.assertIsNone(self.lead(pl, [self.person(40.0, 0.3, bottom=0.7)]))  # tree canopy over the lane
+
+    def bike(self, x, y):
+        return (x, y, -1.9 + 0.55, 1.7, 0.6, 'bicycle', 0.8, 0.0, 1.1)
+
+    def test_still_bike_beside_the_path_is_passed_slower(self):
+        pl = RoutePlanner(self.route, [], PlannerConfig(max_speed_mps=8.0))
+        self.assertIsNone(self.lead(pl, [self.bike(40.0, -1.75)]))  # 0.55 m beyond the car's side
+        self.assertEqual(len(pl.edge_passes), 1)
+        p = pl.plan(20.0, 0.0, 8.0, None)
+        self.assertEqual(p['reason'], 'pass_by')
+        v_at = float(np.interp(40.0 - 2.35, p['s'], p['v']))
+        self.assertLess(v_at, 2.5 + 8.0 * 0.25 + 0.3)  # its pass speed beside it
+        self.assertGreater(v_at, 2.0)  # passed, not stopped for
+
+    def test_person_beside_the_path_is_still_a_stop(self):  # unless on mapped structure / learned clutter
+        self.assertIsNotNone(self.lead(RoutePlanner(self.route, [], PlannerConfig()), [self.person(40.0, -1.75)]))
+
+    def test_close_to_the_path_is_still_a_stop(self):
+        pl = RoutePlanner(self.route, [], PlannerConfig())
+        self.assertIsNotNone(self.lead(pl, [self.person(40.0, -1.3)]))  # 0.1 m beyond the car's side
+
+    def test_fixture_is_ignored(self):
+        pl = RoutePlanner(self.route, [], PlannerConfig(max_speed_mps=8.0))
+        pl.fixtures = ({(int(math.floor(40.0 / 0.25)), int(math.floor(-1.75 / 0.25)))}, 0.25)  # a mapped pole
+        self.assertIsNone(self.lead(pl, [self.person(40.0, -1.75)]))
+        self.assertEqual(pl.edge_passes, [])
+
+
+class SpeedZoneTest(unittest.TestCase):
+    def setUp(self):
+        xs = np.arange(0, 400, 1.0)
+        self.route = Route(np.c_[xs, np.zeros_like(xs), np.zeros_like(xs)])
+
+    def test_zone_limits_and_overlaps(self):
+        from planner_core import zone_limit
+        zones = [(100.0, 200.0, 2.0), (150.0, 250.0, 1.0)]
+        lim = zone_limit(zones, [50, 120, 170, 220, 300])
+        self.assertEqual(list(lim[[1, 2, 3]]), [2.0, 1.0, 1.0])
+        self.assertTrue(np.isinf(lim[0]) and np.isinf(lim[4]))
+
+    def test_plan_slows_before_and_inside_a_zone(self):
+        pl = RoutePlanner(self.route, [], PlannerConfig(max_speed_mps=4.47), zones=[(100.0, 200.0, 1.34)])
+        before = pl.plan(85.0, 0.0, 4.4, None)  # 15 m before the zone at 4.4 m/s
+        inside = pl.plan(150.0, 0.0, 4.4, None)
+        self.assertGreater(before['s'][-1], 100.0)
+        self.assertLessEqual(float(np.interp(100.0, before['s'], before['v'])), 1.34 + 0.05)  # slowed by the zone start
+        self.assertEqual(inside['reason'], 'zone')
+        self.assertLess(inside['v'][30], 1.4)
+        self.assertGreaterEqual(min(inside['ax']), -PlannerConfig().comfort_decel_mps2 - 1e-6)  # comfortable braking
+
+    def test_load_validates(self):
+        import json, tempfile
+        from planner_core import load_speed_zones
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'speed_zones.json'
+            path.write_text(json.dumps({'zones': [{'from_m': 10, 'to_m': 50, 'max_mph': 5}]}))
+            self.assertAlmostEqual(load_speed_zones(path, 400)[0][2], 5 * 0.44704)
+            path.write_text(json.dumps({'zones': [{'from_m': 50, 'to_m': 10, 'max_mph': 5}]}))
+            with self.assertRaises(ValueError):
+                load_speed_zones(path, 400)
+            self.assertEqual(load_speed_zones(Path(d) / 'missing.json'), [])
 
 
 class TrafficLightTest(unittest.TestCase):
@@ -144,7 +227,8 @@ class TrafficLightTest(unittest.TestCase):
         self.see(pl, 'red', 0.0, 80.0, 4.0)
         p = pl.plan(80.0, 0.0, 4.0, None)
         self.assertEqual(p['stop'][1], 'traffic_light')
-        self.assertLess(p['v'][-1], 0.1)  # stopped within the 8 s plan
+        self.assertLess(p['v'][-1], 0.5)  # nearly stopped by the end of the 8 s plan (soft final approach)
+        self.assertLess(float(np.max(np.abs(np.diff(p['ax'])))) / 0.1, 1.0 + 1e-6)  # gentle: jerk at most 1 m/s^3
         self.assertLess(p['s'][-1] + 2.35, 100.0)  # front bumper before the line
         self.see(pl, 'green', 1.0, 80.0, 4.0)
         self.assertNotEqual(pl.plan(80.0, 0.0, 4.0, None)['stop'][1], 'traffic_light')

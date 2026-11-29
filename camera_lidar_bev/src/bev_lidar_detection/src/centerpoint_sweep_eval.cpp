@@ -1,6 +1,8 @@
 // Offline single- vs multi-sweep CenterPoint over extracted recording scans.
 //
-// Usage: centerpoint_sweep_eval engine.plan scans_dir out.jsonl SWEEPS [MAX_SPAN_S]
+// Usage: centerpoint_sweep_eval engine.plan scans_dir out.jsonl SWEEPS [MAX_SPAN_S] [gpu|cpu]
+//   gpu (default): sweeps kept on the GPU and merged + grouped by pillar there (infer_sweeps);
+//   cpu: the earlier path, merged on the CPU (SweepAccumulator::build) and grouped by pillar on the CPU.
 //
 // scans_dir/scans.csv (from tools/extract_lidar_sweeps.py) lists, per scan: index, scan start
 // and end (ns), the os_sensor pose in the map at scan end (x y z qx qy qz qw), pose_ok and the
@@ -33,11 +35,12 @@ std::vector<PointXYZI> load(const std::string &path) {
 
 int main(int argc, char **argv) {
   try {
-    if (argc < 5 || argc > 6)
-      throw std::runtime_error("Usage: centerpoint_sweep_eval engine.plan scans_dir out.jsonl SWEEPS [MAX_SPAN_S]");
+    if (argc < 5 || argc > 7)
+      throw std::runtime_error("Usage: centerpoint_sweep_eval engine.plan scans_dir out.jsonl SWEEPS [MAX_SPAN_S] [gpu|cpu]");
     const std::string dir = argv[2];
     const auto sweeps = static_cast<std::size_t>(std::stoul(argv[4]));
     const double span = argc > 5 ? std::stod(argv[5]) : 0.5;
+    const bool gpu = argc <= 6 || std::string(argv[6]) != "cpu";
     CenterPointConfig config;
     config.engine_path = argv[1];
     config.score_threshold = 0.1f;  // keep everything; thresholds are applied in the analysis
@@ -51,6 +54,7 @@ int main(int argc, char **argv) {
     std::getline(index, line);  // header
     std::vector<PointXYZI> merged;
     std::vector<float> ages;
+    std::vector<SweepRef> refs;
     std::size_t frames = 0;
     while (std::getline(index, line)) {
       std::stringstream row(line);
@@ -67,14 +71,22 @@ int main(int argc, char **argv) {
       const auto start = std::chrono::steady_clock::now();
       std::vector<Box3D> boxes;
       std::size_t used = 1;
-      if (sweeps == 1 || !pose_ok) {
-        if (!pose_ok) accumulator.clear();  // no pose: cannot align earlier sweeps
+      if (!pose_ok) {
+        accumulator.clear();  // no pose: cannot align earlier sweeps
+        boxes = gpu ? detector.infer_sweeps({SweepRef{end_ns, &points, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}, 0.0f}})
+                    : detector.infer(points);
+      } else if (sweeps == 1 && !gpu) {
         boxes = detector.infer(points);
       } else {
         accumulator.add(std::move(points), end_ns, pose);
-        accumulator.build(merged, ages);
         used = accumulator.sweeps();
-        boxes = detector.infer(merged, ages);
+        if (gpu) {
+          accumulator.refs(refs);
+          boxes = detector.infer_sweeps(refs);
+        } else {
+          accumulator.build(merged, ages);
+          boxes = detector.infer(merged, ages);
+        }
       }
       const double total_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
       const auto &s = detector.lastStats();

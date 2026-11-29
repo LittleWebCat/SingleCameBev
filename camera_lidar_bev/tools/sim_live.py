@@ -45,7 +45,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--map', type=Path, default=ROOT / 'maps/local_gps_recording_002')
     parser.add_argument('--scenarios', nargs='+', default=['light_cycle', 'light_yellow', 'light_red', 'light_red_queue'],
-                        help=f'any of {sim.SCENARIOS + sim.LIGHT_SCENARIOS}; played in turn')
+                        help=f'any of {sim.SCENARIOS + sim.LIGHT_SCENARIOS + sim.INTERSECTION_SCENARIOS + sim.CONE_SCENARIOS}; played in turn')
     parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--episodes', type=int, default=0, help='0: keep going (new seeds) until Ctrl+C')
     parser.add_argument('--duration-s', type=float, default=45.0)
@@ -168,7 +168,7 @@ def main():
 
         route, cfg_, s = st['route'], st['cfg'], st['s']
         road = ez - LIDAR_HEIGHT
-        status = [f"{st['name']}  seed {st['seed']}  t {st['t']:.1f} s  v {st['v']:.1f} m/s"]
+        status = [f"{st['name']}  seed {st['seed']}  t {st['t']:.1f} s  v {st['v'] * 2.2369363:.1f} mph"]
         for sig in st['signals']:
             true = st['truth'][sig['id']]
             believed = sig['state']
@@ -202,6 +202,9 @@ def main():
             box.scale.x = 0.05
             box.points = [Point(x=float(px), y=float(py), z=road + 0.1)
                           for px, py in sim.box_corners(ax_, ay_, ah, act.length, act.width)[[0, 1, 2, 3, 0]]]
+        for lt in st['planner'].left_turns:
+            if lt['state'] == 'yield':
+                status.append(f"left turn at intersection {lt['id']}: WAIT, {lt['reason']}")
         m, lm = st['metrics'], st['light_metrics']
         if st['light_sig'] is not None and lm.get('crossed_on'):
             status.append(f"crossed on {lm['crossed_on'].upper()}" + ('  RED-LIGHT RUN' if lm['red_runs'] else ''))
@@ -219,7 +222,7 @@ def main():
             opts = {'map': str(args.map), 'cfg': cfg.__dict__, 'duration_s': args.duration_s, 'trace': None, 'dataset': '',
                     'light_perfect': args.light_perfect, 'on_step': publish,
                     'perception': {'latency_s': args.latency_s, 'pos_std': 0.15, 'miss': args.miss, 'burst': 0.02, 'ghosts': 0.0}}
-            log.info(f'episode {k + 1}: {name} seed {seed} (max {cfg.max_speed_mps:.1f} m/s, unknown light: {cfg.unknown_light})')
+            log.info(f'episode {k + 1}: {name} seed {seed} (max {cfg.max_speed_mps * 2.2369363:.1f} mph, unknown light: {cfg.unknown_light})')
             clock['wall0'] = None
             _, _, result = sim.run_episode((name, seed, opts))
             keys = ('collision', 'red_runs', 'crossed_on', 'yellow_decision', 'stop_gap_m', 'green_wait_s', 'min_gap_m', 'max_decel')

@@ -7,6 +7,7 @@ the LiDAR (MAP/gps_alignment/trajectory_enu.csv), so the front bumper is lidar_t
 from dataclasses import dataclass, fields
 import json
 import math
+from pathlib import Path
 
 import numpy as np
 
@@ -19,7 +20,45 @@ class PlannerConfig:
     max_accel_mps2: float = 1.0
     comfort_decel_mps2: float = 1.5
     max_decel_mps2: float = 4.0  # hardest planned braking
-    lateral_accel_mps2: float = 1.5
+    lateral_accel_mps2: float = 1.0  # curve speed sqrt(a / curvature); 1.5 until 2026-11-27 (turns felt too fast)
+    # Turns (radius under turn_radius_m): sideways acceleration rising to turn_lateral_accel_mps2 at half that radius,
+    # so the speed still falls as the turn tightens: 8.4 mph at 9.4 m, 10 mph at 13 m, 12 mph at 29 m. The flat
+    # 2.0 m/s (4.5 mph) turn speed was far below the driver's 9-16 mph (1.5-1.8 m/s^2 median; compare_drive_vs_plan
+    # 2026-11-29); turn_speed_mps > 0 still caps every turn at that speed.
+    turn_lateral_accel_mps2: float = 1.5
+    turn_speed_mps: float = 0.0
+    turn_radius_m: float = 30.0
+    # Smoothness (2026-11-27; tools/simulate_planner.py free_drive: 2,184 acceleration flips > 0.5 m/s^2 before)
+    speed_lookahead_s: float = 1.0  # speed up / hold towards the allowed speed over this time (was one 0.1 s step)
+    jerk_mps3: float = 1.0  # comfort changes of acceleration; urgent braking (beyond comfort, or for the car ahead) is not limited
+    # start braking for a lower speed ahead once it needs this much, then hold about that. 0.3 until 2026-11-29: a stop
+    # from 15 mph took 19 s from 57 m out; the driver brakes from 18-48 m and stops in about 8 s (compare_drive_vs_plan)
+    brake_start_decel_mps2: float = 0.5
+    # the last part of a stop at most this firm; above brake_start_decel_mps2 (the code keeps it so), else a plan riding
+    # the final curve falls behind it and brakes hard. 0.5 until 2026-11-29 (driver ends stops at 1.0-1.5 m/s^2)
+    final_decel_mps2: float = 0.8
+    curve_back_m: float = 4.0  # keep a curve's speed until this far behind the LiDAR (the rear of the car) has left it
+    # Left turns across oncoming traffic (load_left_turns): wait before the first crossing until the opposite lanes are
+    # clear, on green and on yellow alike; never stop once the front of the car is past the waiting point.
+    left_turn_gap_s: float = 5.0  # an oncoming vehicle reaching the crossing within this is too close to turn in front of
+    left_turn_margin_m: float = 2.0  # waiting point: front bumper this far before the first crossing
+    left_turn_clear_s: float = 1.0  # once waiting, the oncoming lanes must stay clear this long before turning
+    left_turn_extra_s: float = 2.0  # gap margin on top of the time this car needs to clear the far crossing
+    # Pass around small objects that do not move (cones; the detector often calls them 'person'), instead of stopping.
+    # Only with the HD map's kerbs known (road_room), the object still >= nudge_still_s and never seen moving, the car's
+    # side >= nudge_clearance_m from it, inside the kerbs, no oncoming vehicle when moving left, at <= nudge_speed_mps;
+    # otherwise the planner stops for it as before. The path tracker follows the offset (/planner/nudge).
+    nudge_enabled: bool = False  # OFF until the path tracker follows /planner/nudge (2026-11-29: work in progress)
+    nudge_max_size_m: float = 1.0  # footprint of a passable object (person / cone boxes are ~0.65 m)
+    nudge_still_s: float = 2.0
+    nudge_still_speed_mps: float = 0.3
+    nudge_clearance_m: float = 1.0  # car side to the object's edge
+    nudge_max_offset_m: float = 1.8  # sideways from the route
+    nudge_speed_mps: float = 2.0  # 4.5 mph past it
+    nudge_ramp_m: float = 10.0  # move over / back within this distance
+    nudge_curb_margin_m: float = 0.3  # car side to the kerb / road edge
+    ego_half_width_m: float = 0.9  # LEAF 1.79 m
+    nudge_unknown_room_m: float = 2.0  # where the HD map has no kerb: assume this much room (allows <= 0.8 m over)
     time_gap_s: float = 1.8
     standstill_gap_m: float = 4.0  # bumper to bumper when stopped
     stop_margin_m: float = 0.5  # front bumper stops this far before the line
@@ -36,6 +75,25 @@ class PlannerConfig:
     unknown_light: str = 'go'  # a signal not seen recently: 'go' (map only) or 'stop' (treat as red within light_zone_m)
     light_zone_m: float = 30.0  # 'stop' policy: an unknown signal closer than this is a stop target
     light_hold_s: float = 2.0  # keep the last accepted colour this long without new observations
+    # Clutter the driver drives through (compare_drive_vs_plan 2026-11-29, three loops, route 420-440 / 660-740 m):
+    # small objects (people, bikes, cones, barriers) whose box floats above the road (tree canopy over the lane: box
+    # bottom ~0.65 m up; people and cars stand at ~0) and still ones on fixed structure of the prior map at the edge.
+    lidar_height_m: float = 1.9  # LiDAR above the road (car boxes start 1.9 m below the mapping trajectory)
+    float_max_m: float = 0.5  # small objects whose box bottom is higher than this above the road are not obstacles
+    # Still small objects beside the path (inner edge >= edge_margin_m beyond the car's side, not moving towards it in
+    # the last edge_hold_s) are passed, not stopped for: ignored on fixed structure of the prior map (fixture_filter),
+    # or on roadside clutter learned from your drives (tools/learn_roadside_clutter.py), else passed: bikes, cones and
+    # barriers at edge_pass_base_mps + edge_pass_gain * (clearance - edge_margin_m), 8.7 mph at 0.47 m, 16 mph at 0.9 m;
+    # people only if edge_pass_person_mps > 0 (default 0: stopped for, as before; passing even at 4.5 mph, a person
+    # stepping out hit the car in 20 of 200 simulated passes at 10 mph against 2 when stopping).
+    fixture_filter: bool = True
+    edge_margin_m: float = 0.3
+    edge_pass_base_mps: float = 2.5
+    edge_pass_gain_per_s: float = 8.0
+    edge_pass_person_mps: float = 0.0
+    edge_still_mps: float = 0.5  # still: slower than this (or, once still, slower than 2x this and not approaching)
+    edge_toward_mps: float = 0.4  # moving towards the path faster than this: an obstacle again, for edge_hold_s
+    edge_hold_s: float = 1.0
 
     @classmethod
     def from_args(cls, args):
@@ -65,32 +123,88 @@ def inside(xy, poly):
     return (cond & (x < xi)).sum(axis=1) % 2 == 1
 
 
+def lane_turn(points):
+    """'left' / 'straight' / 'right' for an intersection lane (heading change start -> end)."""
+    p = np.asarray(points, float)[:, :2]
+    k = min(3, len(p) - 1)
+    h0 = math.atan2(*(p[k] - p[0])[::-1])
+    h1 = math.atan2(*(p[-1] - p[-1 - k])[::-1])
+    d = math.degrees((h1 - h0 + math.pi) % (2 * math.pi) - math.pi)
+    return 'left' if d > 30 else 'right' if d < -30 else 'straight'
+
+
+def approach_lanes(layers, intersection_id):
+    """HD-map lanes that lead into an intersection: {lane id: {'end', 'heading', 'turns', 'width'}}."""
+    lanes = {e['id']: e for e in layers.get('lane_centerline', [])}
+    out = {}
+    for e in lanes.values():
+        if e.get('is_intersection') or e.get('lane_type', 'VEHICLE') != 'VEHICLE':
+            continue
+        succ = [lanes[k] for k in e.get('successors') or [] if k in lanes and lanes[k].get('intersection_id') == intersection_id]
+        if not succ:
+            continue
+        p = np.asarray(e['points'], float)[:, :2]
+        q = p[max(0, len(p) - 4)]
+        out[e['id']] = {'end': p[-1], 'heading': math.atan2(p[-1, 1] - q[1], p[-1, 0] - q[0]),
+                        'turns': sorted({lane_turn(x['points']) for x in succ}), 'width': float(e.get('width_m') or 3.5)}
+    return out
+
+
+def assign_light_lanes(layers, lights, max_lateral_m=4.5, max_ahead_m=60.0):
+    """Which lane each traffic light controls: of the lanes leading into the light's intersection (nearest HD-map
+    intersection within 30 m), the one the light is ahead of (0-60 m past the lane's end) with the smallest sideways
+    offset, at most max_lateral_m (a head over the lane, or a side-mounted one next to it).
+    Returns {light id: {'intersection', 'lane', 'lateral_m', 'ahead_m', 'turns'}}; 'lane' None when none fits."""
+    inters = layers.get('intersection', [])
+    out = {}
+    for l in lights:
+        p = np.array(l['position_enu_m'][:2], float)
+        inter = min(inters, key=lambda e: np.linalg.norm(np.mean(np.array(e['points'])[:, :2], 0) - p), default=None)
+        if inter is None or np.linalg.norm(np.mean(np.array(inter['points'])[:, :2], 0) - p) >= 30.0:
+            continue
+        best = None
+        for lid, ln in approach_lanes(layers, inter['id']).items():
+            d = p - ln['end']
+            c, sn = math.cos(ln['heading']), math.sin(ln['heading'])
+            ahead, lateral = float(d @ (c, sn)), float(-d[0] * sn + d[1] * c)
+            if 0.0 < ahead <= max_ahead_m and abs(lateral) <= max_lateral_m and (best is None or abs(lateral) < abs(best[1])):
+                best = (lid, lateral, ahead, ln['turns'])
+        out[l['id']] = {'intersection': int(inter['id']), 'lane': None if best is None else int(best[0]),
+                        'lateral_m': None if best is None else round(best[1], 2), 'ahead_m': None if best is None else round(best[2], 1),
+                        'turns': [] if best is None else best[3]}
+    return out
+
+
 def load_signals(route, map_dir, cfg):
-    """Signalized intersections on the route: kept traffic lights (MAP/landmarks/landmarks_reviewed.json) grouped by the
-    nearest HD-map intersection (MAP/hdmap/hdmap3d_enu.json). The line is the HD stop line the route crosses just
-    before entering the intersection, else 1 m before the route enters the intersection polygon."""
+    """Signals on the route, one per signalized intersection the route enters: the kept traffic lights
+    (MAP/landmarks/landmarks_reviewed.json) of the nearest HD-map intersection (MAP/hdmap/hdmap3d_enu.json) that
+    control the lane the route uses into it (assign_light_lanes: each light belongs to one approach lane). If no light
+    is matched to the route's lane, all the intersection's lights are used ('lane_lights' False). The line is the HD
+    stop line the route crosses just before entering the intersection, else 1 m before the route enters it."""
     reviewed, hd_path = map_dir / 'landmarks/landmarks_reviewed.json', map_dir / 'hdmap/hdmap3d_enu.json'
     if not reviewed.exists() or not hd_path.exists():
         return []
     lights = [l for l in json.loads(reviewed.read_text())['landmarks'] if l.get('keep') and l['type'] == 'traffic_light']
     layers = json.loads(hd_path.read_text())['layers']
     stop_lines = {e['id']: e for e in layers.get('stop_line', [])}
+    inters = {e['id']: e for e in layers.get('intersection', [])}
+    assigned = assign_light_lanes(layers, lights)
     xy = np.c_[route.x, route.y]
     groups = {}
     for l in lights:
-        p = np.array(l['position_enu_m'][:2])
-        inter = min(layers.get('intersection', []), key=lambda e: np.linalg.norm(np.mean(np.array(e['points'])[:, :2], 0) - p))
-        if np.linalg.norm(np.mean(np.array(inter['points'])[:, :2], 0) - p) < 30.0:
-            groups.setdefault(inter['id'], (inter, []))[1].append(l)
+        if l['id'] in assigned:
+            groups.setdefault(assigned[l['id']]['intersection'], []).append(l)
     signals = []
-    for iid, (inter, ls) in sorted(groups.items()):
+    for iid, ls in sorted(groups.items()):
+        inter = inters[iid]
         ins = inside(xy, np.array(inter['points'])[:, :2])
         s_light = min(float(route.s[np.argmin(np.hypot(route.x - l['position_enu_m'][0], route.y - l['position_enu_m'][1]))]) for l in ls)
         starts = [i for i in range(1, len(ins)) if ins[i] and not ins[i - 1]]
         starts = [i for i in starts if route.s[i] <= s_light + 5.0]
         if not starts:
             continue
-        entry = float(route.s[max(starts)])  # the last entry before the lights (they face the approach)
+        i_entry = max(starts)  # the last entry before the lights (they face the approach)
+        entry = float(route.s[i_entry])
         line_s = entry - 1.0
         for sid in inter.get('stop_line_ids', []):
             if sid not in stop_lines:
@@ -101,15 +215,251 @@ def load_signals(route, map_dir, cfg):
                 u = ((xy[i] - a) @ (b - a)) / max((b - a) @ (b - a), 1e-9)
                 if -0.15 <= u <= 1.15 and entry - 6.0 <= route.s[i] <= entry + 1.0:
                     line_s = float(route.s[i])
-        signals.append({'id': int(iid), 'lights': [l['id'] for l in ls], 'line_s': line_s,
-                        'light_xy': np.mean([l['position_enu_m'][:2] for l in ls], axis=0),
+        # the lane the route uses into the intersection: the approach lane ending nearest the route's entry
+        lanes = approach_lanes(layers, iid)
+        route_lane = min(lanes, key=lambda k: np.linalg.norm(lanes[k]['end'] - xy[i_entry]), default=None)
+        if route_lane is not None and np.linalg.norm(lanes[route_lane]['end'] - xy[i_entry]) > 6.0:
+            route_lane = None
+        mine = [l for l in ls if route_lane is not None and assigned[l['id']]['lane'] == route_lane]
+        use = mine or ls
+        signals.append({'id': int(iid), 'lane': route_lane, 'lane_turns': lanes[route_lane]['turns'] if route_lane is not None else [],
+                        'lane_lights': bool(mine), 'lights': [l['id'] for l in use],
+                        'other_lights': [l['id'] for l in ls if l not in use], 'line_s': line_s,
+                        'light_xy': np.mean([l['position_enu_m'][:2] for l in use], axis=0),
                         'stop_s': line_s - cfg.lidar_to_front_m - cfg.stop_margin_m})
     return signals
 
 
+MPH = 0.44704  # m/s
+
+
+def load_speed_zones(path, route_length=None):
+    """Speed limits you set per stretch of route (tools/speed_zones.py): MAP/speed_zones.json with
+    {"zones": [{"from_m", "to_m", "max_mph", "note"}]}; from / to are arc length along the mapped route (the planner's s,
+    LiDAR positions). Returns [(from_m, to_m, max_mps)]; a missing file means no zones. Bad entries raise ValueError."""
+    if not path or not Path(path).exists():
+        return []
+    doc = json.loads(Path(path).read_text())
+    zones = []
+    for z in doc.get('zones', []):
+        a, b, mph = float(z['from_m']), float(z['to_m']), float(z['max_mph'])
+        if not (math.isfinite(a) and math.isfinite(b) and math.isfinite(mph)) or b <= a or a < 0 or not 0 <= mph <= 40:
+            raise ValueError(f'bad speed zone {z}')
+        if route_length is not None and a > route_length:
+            raise ValueError(f'speed zone starts past the route end ({route_length:.0f} m): {z}')
+        zones.append((a, b, mph * MPH))
+    return zones
+
+
+def zone_limit(zones, s):
+    """Lowest zone speed (m/s) at each arc length in s; inf outside every zone."""
+    s = np.asarray(s, float)
+    out = np.full(s.shape, np.inf)
+    for a, b, v in zones:
+        out = np.where((s >= a) & (s <= b), np.minimum(out, v), out)
+    return out
+
+
+def lane_chain(lanes, lane_id, back_m=80.0, ahead_m=30.0):
+    """Polyline of an HD-map lane with its predecessors (back_m before it) and successors (ahead_m after it)."""
+    pts = lambda k: np.array(lanes[k]['points'], float)[:, :2]
+    length = lambda xy: float(np.sum(np.linalg.norm(np.diff(xy, axis=0), axis=1)))
+    chain, before, k = pts(lane_id), 0.0, lane_id
+    while before < back_m and lanes[k].get('predecessors'):
+        k = lanes[k]['predecessors'][0]
+        chain = np.vstack([pts(k)[:-1], chain])
+        before += length(pts(k))
+    after, k = 0.0, lane_id
+    while after < ahead_m and lanes[k].get('successors'):
+        k = lanes[k]['successors'][0]
+        chain = np.vstack([chain, pts(k)[1:]])
+        after += length(pts(k))
+    if before < back_m and len(chain) > 3:  # the map's lane links stop short: extend straight back along the approach
+        u = chain[0] - chain[3]
+        u = u / max(float(np.linalg.norm(u)), 1e-9)
+        extra = np.arange(back_m - before, 0.0, -2.0)[:, None] * u + chain[0]
+        chain = np.vstack([extra, chain])
+    return chain
+
+
+def route_crossing(route, s_from, s_to, path):
+    """(route s, distance along path) where the polyline path crosses the route between s_from and s_to, or None."""
+    ss = np.arange(max(s_from, 0.0), min(s_to, route.length), 0.5)
+    if len(ss) < 2:
+        return None
+    rx, ry, _, _, _ = route.at(ss)
+    cum = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))]
+    for i in range(len(ss) - 1):
+        p1, p2 = np.array([rx[i], ry[i]]), np.array([rx[i + 1], ry[i + 1]])
+        for j in range(len(path) - 1):
+            q1, q2 = path[j], path[j + 1]
+            den = (p2[0] - p1[0]) * (q2[1] - q1[1]) - (p2[1] - p1[1]) * (q2[0] - q1[0])
+            if abs(den) < 1e-9:
+                continue
+            u = ((q1[0] - p1[0]) * (q2[1] - q1[1]) - (q1[1] - p1[1]) * (q2[0] - q1[0])) / den
+            w = ((q1[0] - p1[0]) * (p2[1] - p1[1]) - (q1[1] - p1[1]) * (p2[0] - p1[0])) / den
+            if 0 <= u <= 1 and 0 <= w <= 1:
+                return float(ss[i] + u * 0.5), float(cum[j] + w * np.linalg.norm(q2 - q1))
+    return None
+
+
+def load_left_turns(route, map_dir, cfg):
+    """Left turns of the route across oncoming lanes, from the aligned HD map (MAP/hdmap/hdmap3d_enu.json): for each
+    intersection where the route turns left, the oncoming lanes (starting within 45 degrees of opposite to the
+    approach) whose chain crosses the route there, with the crossing (route s, distance along the lane chain), and the
+    waiting point (front bumper left_turn_margin_m before the first crossing)."""
+    hd_path = map_dir / 'hdmap/hdmap3d_enu.json'
+    if not hd_path.exists():
+        return []
+    layers = json.loads(hd_path.read_text())['layers']
+    lanes = {e['id']: e for e in layers.get('lane_centerline', [])}
+    xy = np.c_[route.x, route.y]
+    wrap = lambda a: (a + math.pi) % (2 * math.pi) - math.pi
+    turns = []
+    for inter in layers.get('intersection', []):
+        ins = inside(xy, np.array(inter['points'])[:, :2])
+        idx = np.nonzero(ins)[0]
+        if not len(idx):
+            continue
+        for run in np.split(idx, np.nonzero(np.diff(idx) > 1)[0] + 1):
+            i0, i1 = run[0], run[-1]
+            h_in, h_out = route.heading[max(i0 - 20, 0)], route.heading[min(i1 + 20, len(route.s) - 1)]
+            if wrap(h_out - h_in) < math.radians(30):
+                continue  # not a left turn
+            crossings = []
+            for lid in inter.get('lane_ids', []):
+                if lid not in lanes or len(lanes[lid]['points']) < 4:
+                    continue
+                pts = np.array(lanes[lid]['points'], float)[:, :2]
+                h0 = math.atan2(*(pts[3] - pts[0])[::-1])
+                if abs(wrap(h0 - h_in)) < math.radians(135):
+                    continue  # not oncoming
+                path = lane_chain(lanes, lid)
+                cp = route_crossing(route, route.s[i0] - 5, route.s[i1] + 5, path)
+                if cp is not None:
+                    cum = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))]
+                    crossings.append({'lane': lid, 's_c': cp[0], 'd_c': cp[1], 'path': path, 'cum': cum})
+            if crossings:
+                first = min(c['s_c'] for c in crossings)
+                turns.append({'id': int(inter['id']), 'entry_s': float(route.s[i0]), 'crossings': crossings,
+                              'wait_s': first - cfg.lidar_to_front_m - cfg.left_turn_margin_m, 'state': 'clear',
+                              'reason': None})
+    return turns
+
+
+NUDGE_CLASSES = ('person', 'traffic_cone')
+SMALL_CLASSES = ('person', 'bicycle', 'motorcycle', 'traffic_cone', 'barrier')  # clutter filters apply to these
+
+
+def load_fixtures(route, map_dir, cfg=None, cell=0.25, reach=6.0, min_points=3):
+    """Fixed structure near the route: cells of `cell` m with >= min_points prior-map points 0.3-2.0 m above the road
+    within reach m of the route (poles, posts, walls), plus the roadside clutter learned from drives
+    (MAP/roadside_clutter.json, tools/learn_roadside_clutter.py; 0.5 m around each). ({(i, j)}, cell) or None.
+    A pedestrian on the sidewalk is in neither; a pole or bin the detector calls 'person' is."""
+    cfg = cfg or PlannerConfig()
+    occ = set()
+    clutter = map_dir / 'roadside_clutter.json'
+    if clutter.exists():
+        n = int(math.ceil(0.5 / cell))
+        for c in json.loads(clutter.read_text()).get('spots', []):
+            cx, cy = int(math.floor(c['x'] / cell)), int(math.floor(c['y'] / cell))
+            occ |= {(cx + i, cy + j) for i in range(-n, n + 1) for j in range(-n, n + 1)}
+    pcd = map_dir / 'gps_alignment/pointcloud_map_enu.pcd'
+    if not pcd.exists():
+        return (occ, cell) if occ else None
+    from review_landmarks import read_pcd_xyz  # lazily: only the live planner and replays need the map points
+    from scipy.spatial import cKDTree
+    xyz = read_pcd_xyz(pcd)
+    grid = np.arange(0.0, route.length, 0.5)
+    rx, ry, rz, _, _ = route.at(grid)
+    dist, idx = cKDTree(np.c_[rx, ry]).query(xyz[:, :2], distance_upper_bound=reach)
+    near = np.isfinite(dist)
+    road = rz[np.minimum(idx, len(grid) - 1)] - cfg.lidar_height_m
+    m = near & (xyz[:, 2] > road + 0.3) & (xyz[:, 2] < road + 2.0)
+    keys, counts = np.unique(np.floor(xyz[m, :2] / cell).astype(np.int64), axis=0, return_counts=True)
+    return occ | set(map(tuple, keys[counts >= min_points].tolist())), cell
+
+
+def load_road_room(route, map_dir, step=1.0, reach=6.0):
+    """Room (m) from the route to the nearest kerb or road edge on its left and right, every step metres, from the HD
+    map's curb / parking_edge layers: (s grid, left, right); inf where none is within reach. None without an HD map."""
+    hd_path = map_dir / 'hdmap/hdmap3d_enu.json'
+    if not hd_path.exists():
+        return None
+    layers = json.loads(hd_path.read_text())['layers']
+    segs = []
+    for name in ('curb', 'parking_edge'):
+        for e in layers.get(name, []):
+            p = np.array(e['points'], float)[:, :2]
+            if len(p) >= 2:
+                segs.append(np.c_[p[:-1], p[1:]])
+    if not segs:
+        return None
+    seg = np.vstack(segs)  # (n, 4): x1 y1 x2 y2
+    grid = np.arange(0.0, route.length, step)
+    x, y, _, h, _ = route.at(grid)
+    left, right = np.full(len(grid), np.inf), np.full(len(grid), np.inf)
+    for i in range(len(grid)):
+        nx, ny = -math.sin(h[i]), math.cos(h[i])
+        near = (np.abs(seg[:, 0] - x[i]) < reach + 1) & (np.abs(seg[:, 1] - y[i]) < reach + 1)
+        if not near.any():
+            continue
+        q = seg[near]
+        # normal line p(t) = (x, y) + t (nx, ny), t in [-reach, reach], against each segment
+        dx, dy = q[:, 2] - q[:, 0], q[:, 3] - q[:, 1]
+        den = nx * dy - ny * dx
+        ok = np.abs(den) > 1e-9
+        rx, ry = q[:, 0] - x[i], q[:, 1] - y[i]
+        t = np.where(ok, (rx * dy - ry * dx) / np.where(ok, den, 1), np.nan)
+        u = np.where(ok, (rx * ny - ry * nx) / np.where(ok, den, 1), np.nan)
+        hit = ok & (u >= 0) & (u <= 1) & (np.abs(t) <= reach)
+        if hit.any():
+            tl, tr_ = t[hit & (t > 0)], t[hit & (t < 0)]
+            if len(tl):
+                left[i] = float(tl.min())
+            if len(tr_):
+                right[i] = float(-tr_.max())
+    return grid, left, right
+
+
+def road_speed(cfg, kap):
+    """Speed (m/s) the road's curvature allows: cap, sqrt(lateral accel / curvature), firmer in turns (see
+    turn_lateral_accel_mps2), and turn_speed_mps when set."""
+    k = np.maximum(np.abs(np.asarray(kap, float)), 1e-4)
+    radius = 1.0 / k
+    frac = np.clip((cfg.turn_radius_m - radius) / (0.5 * cfg.turn_radius_m), 0.0, 1.0)
+    a_lat = cfg.lateral_accel_mps2 + frac * max(cfg.turn_lateral_accel_mps2 - cfg.lateral_accel_mps2, 0.0)
+    v = np.minimum(cfg.max_speed_mps, np.sqrt(a_lat / k))
+    if cfg.turn_speed_mps > 0:
+        v = np.where(radius < cfg.turn_radius_m, np.minimum(v, cfg.turn_speed_mps), v)
+    return v
+
+
+def allowed_speed(route, cfg, s, zones=()):
+    """The speed (m/s) the planner allows at route positions s without traffic or stops: cap, curve limit
+    sqrt(lateral_accel / curvature), turn speed in tight bends (held until the rear of the car is out, as in plan()),
+    and speed zones. For comparing with how a person drives (tools/compare_drive_vs_plan.py)."""
+    s = np.asarray(s, float)
+    back = int(round(cfg.curve_back_m / 0.5))
+    grid = np.arange(max(float(np.nanmin(s)) - cfg.curve_back_m, 0.0), min(float(np.nanmax(s)) + 1.0, route.length), 0.5)
+    _, _, _, _, kap = route.at(grid)
+    v = road_speed(cfg, kap)
+    if back > 0:
+        v = np.lib.stride_tricks.sliding_window_view(np.pad(v, (back, 0), mode='edge'), back + 1).min(axis=1)
+    if zones:
+        v = np.minimum(v, zone_limit(zones, grid))
+    return np.interp(s, grid, v)
+
+
 class RoutePlanner:
-    def __init__(self, route, stops, cfg=None, signals=None):
+    def __init__(self, route, stops, cfg=None, signals=None, zones=None):
         self.route, self.stops, self.cfg = route, stops, cfg or PlannerConfig()
+        self.zones = zones or []  # [(from_m, to_m, max_mps)] from load_speed_zones; replace to update live
+        self.prev_a = 0.0  # first planned acceleration of the previous plan (jerk limit across cycles)
+        self.left_turns = []  # load_left_turns(...); assign to enable the left-turn yield
+        self.road_room = None  # load_road_room(...); assign to allow passing around small still objects
+        self.nudges = []  # [{'id', 'cls', 's', 'offset'}] being passed this cycle
+        self.nudge_side = {}  # track id -> +1 left / -1 right, kept once chosen
         self.signals = signals or []
         for sig in self.signals:
             sig.update(seen=[], state='unknown', accepted_t=None, yellow_go=None, target=False)
@@ -117,6 +467,9 @@ class RoutePlanner:
         self.tracker = Tracker('cv', confirm_hits=2, max_coast_s=1.0) if self.cfg.track_objects else None
         self.frame_t = None
         self.conflict = None  # last crossing / cut-in object the plan yields to (for display and logs)
+        self.fixtures = None  # load_fixtures(...); assign to ignore still clutter on mapped structure at the edge
+        self.edge_passes = []  # [{'cls', 's', 'clearance', 'v'}] still objects beside the path, passed slower
+        self._road_kd = None
 
     def update_stops(self, s_ego, v_meas, t):
         """Stop-line state machine (re-armed when far behind the line again)."""
@@ -173,20 +526,101 @@ class RoutePlanner:
             else:
                 sig['target'] = False
 
+    def update_left_turns(self, s_ego, now):
+        """Yield on a left turn while an oncoming vehicle will reach its crossing within left_turn_gap_s, or is
+        stopped in / next to it. Uses the tracked objects (track_objects); committed once the front of the car is past
+        the waiting point, so it never stops in the oncoming lane."""
+        cfg = self.cfg
+        tracks = [] if self.tracker is None else [tr for tr in self.tracker.tracks if tr.hits >= self.tracker.confirm_hits
+                                                    and tr.group == 'vehicle']
+        ego_len = cfg.lidar_to_front_m + 2.2  # LiDAR to rear bumper about 2.1 m (LEAF 4.48 m)
+        for lt in self.left_turns:
+            # gap this car needs: drive from here past the far crossing with its whole length at turn speed (from a
+            # standstill about 1.5 s more), plus a margin
+            far = max(c['s_c'] for c in lt['crossings'])
+            v_turn = max(cfg.turn_speed_mps if cfg.turn_speed_mps > 0 else 2.0, 1.0)  # 2.0: from the wait, accelerating
+            need = (far + ego_len + 1.0 - (s_ego + cfg.lidar_to_front_m)) / v_turn + 1.5 + cfg.left_turn_extra_s
+            gap_s = max(cfg.left_turn_gap_s, need)
+            front = s_ego + cfg.lidar_to_front_m
+            if not (lt['wait_s'] - 60 < s_ego and front < lt['wait_s'] + cfg.lidar_to_front_m + 0.5):
+                lt['state'], lt['reason'] = 'clear', None  # far away, or committed / through
+                continue
+            blocking = None
+            for tr in tracks:
+                vel = tr.velocity()
+                p = tr.position() + vel * max(0.0, now - tr.t)
+                speed = float(np.hypot(*vel))
+                for c in lt['crossings']:
+                    dist = np.hypot(c['path'][:, 0] - p[0], c['path'][:, 1] - p[1])
+                    j = int(np.argmin(dist))
+                    if dist[j] > 2.5:
+                        continue  # not on this lane
+                    d = c['cum'][j]
+                    if d > c['d_c'] + 7.0:
+                        continue  # its rear is past the crossing with a margin
+                    seg = c['path'][min(j + 1, len(c['path']) - 1)] - c['path'][max(j - 1, 0)]
+                    along = float(vel @ seg) / max(float(np.linalg.norm(seg)), 1e-6)
+                    if speed > 1.0 and along < 0.5 * speed:
+                        continue  # moving, but not along this lane
+                    tta = (c['d_c'] - d) / max(along, 0.1)
+                    if (speed < 1.0 and c['d_c'] - d < 12.0) or tta < gap_s or d > c['d_c'] - 3.0:
+                        blocking = (tr.cls, round(max(tta, 0.0), 1), round(c['d_c'] - d, 1))
+                        break
+                if blocking:
+                    break
+            if blocking:
+                lt['state'], lt['clear_since'] = 'yield', None
+                lt['reason'] = f'oncoming {blocking[0]} {blocking[2]:.0f} m from the crossing, {blocking[1]:.1f} s'
+            elif lt['state'] == 'yield':  # stay until the lanes have been clear for left_turn_clear_s (detections flicker)
+                lt['clear_since'] = lt.get('clear_since') or now
+                if now - lt['clear_since'] >= cfg.left_turn_clear_s:
+                    lt['state'], lt['reason'] = 'clear', None
+            else:
+                lt['state'], lt['reason'] = 'clear', None
+
     def nearest_stop(self, s_ego):
         return min((st for st in self.stops if st['stop_s'] > s_ego - 3.0), key=lambda st: st['stop_s'], default=None)
+
+    def floating(self, x, y, z, cls, height):
+        """A small object whose box bottom is above the road by more than float_max_m (tree canopy over the lane)."""
+        if height is None or cls not in SMALL_CLASSES or self.cfg.float_max_m <= 0:
+            return False
+        if self._road_kd is None:
+            from scipy.spatial import cKDTree
+            grid = np.arange(0.0, self.route.length, 0.5)
+            rx, ry, rz, _, _ = self.route.at(grid)
+            self._road_kd = (cKDTree(np.c_[rx, ry]), rz - self.cfg.lidar_height_m)
+        _, i = self._road_kd[0].query((x, y))
+        return z - height / 2 > float(self._road_kd[1][i]) + self.cfg.float_max_m
+
+    def beside_path(self, x, y, cls, lat, width, still):
+        """For a still small object with its inner edge >= edge_margin_m beyond the car's side: 'fixture' (on fixed
+        structure of the prior map) or its clearance (m, car side to its edge); None if it is an obstacle."""
+        cfg = self.cfg
+        if not still or cls not in SMALL_CLASSES:
+            return None
+        person = cls == 'person'
+        clearance = abs(lat) - width / 2 - cfg.ego_half_width_m
+        if clearance < cfg.edge_margin_m:
+            return None  # in or right next to the car's path: an obstacle whatever it is
+        if cfg.fixture_filter and self.fixtures:
+            occ, cell = self.fixtures
+            cx, cy, n = int(math.floor(x / cell)), int(math.floor(y / cell)), int(math.ceil(0.4 / cell))
+            if any((cx + i, cy + j) in occ for i in range(-n, n + 1) for j in range(-n, n + 1)):
+                return 'fixture'
+        return None if person and cfg.edge_pass_person_mps <= 0 else clearance
 
     def lead_vehicle(self, t, objects, s_ego, now=None, v_ego=0.0):
         """Closest object in the corridor ahead: (gap bumper-to-bumper m, speed along route m/s, class) or None.
 
-        objects: [(x, y, z, length, width, class, score[, yaw])] in enu, from one detection frame at time t; now is
+        objects: [(x, y, z, length, width, class, score[, yaw[, height]])] in enu, from one detection frame at time t; now is
         the planning time (default t). With track_objects, objects are tracked (kept through short dropouts, speed from
         the track) and moving objects whose predicted path enters the lane ahead are yielded to (crossing, cut-in)."""
         if self.tracker is not None:
             return self.tracked_lead(t, objects, s_ego, t if now is None else now, v_ego)
         cfg, best = self.cfg, None
-        for x, y, z, length, width, cls, score, *_ in objects:
-            if score < cfg.min_detection_score:
+        for x, y, z, length, width, cls, score, *rest in objects:
+            if score < cfg.min_detection_score or self.floating(x, y, z, cls, rest[1] if len(rest) > 1 else None):
                 continue
             proj = self.route.project(x, y, 0.0, s_prev=s_ego, max_dist=cfg.corridor_half_width_m + 3.0,
                                       max_heading=math.pi + 0.1, ahead_m=80.0)
@@ -208,24 +642,106 @@ class RoutePlanner:
         self.lead_state = {'t': t, 's': s_obj, 'p': p, 'speed': speed}
         return max(gap, 0.0), max(speed, 0.0), cls
 
+    def plan_nudges(self, s_ego, now):
+        """Decide which still, small objects ahead are passed around (sets self.nudges, returns their track ids).
+        Everything that is not passable stays a normal obstacle (the plan stops for it)."""
+        cfg, route = self.cfg, self.route
+        self.nudges = []
+        if not cfg.nudge_enabled or self.tracker is None or self.road_room is None:
+            return set()
+        grid, room_l, room_r = self.road_room
+        front, rear = cfg.lidar_to_front_m, 2.2
+        objs = []
+        for tr in self.tracker.tracks:
+            if tr.hits < self.tracker.confirm_hits:
+                continue
+            p = tr.position() + tr.velocity() * max(0.0, now - tr.t)
+            proj = route.project(p[0], p[1], 0.0, s_prev=s_ego, max_dist=8.0, max_heading=math.pi + 0.1, ahead_m=80.0)
+            if proj is None or proj[0] < s_ego - rear - 2 or proj[0] > s_ego + 60:
+                continue
+            h = float(route.at(proj[0])[3])
+            vel = tr.velocity()
+            objs.append({'tr': tr, 's': proj[0], 'lat': proj[1], 'r': max(tr.size[:2]) / 2,
+                         'speed': float(np.hypot(*vel)), 'along': float(vel[0] * math.cos(h) + vel[1] * math.sin(h))})
+        oncoming = any(o['tr'].group == 'vehicle' and o['along'] < -1.0 and o['lat'] > -1.0 for o in objs)
+        need = cfg.ego_half_width_m + cfg.nudge_clearance_m
+        chosen, side_used = set(), 0
+        for o in sorted(objs, key=lambda o: o['s']):
+            tr = o['tr']
+            if abs(o['lat']) - o['r'] >= need:
+                continue  # not in the way
+            still = (tr.cls in NUDGE_CLASSES and 2 * o['r'] <= cfg.nudge_max_size_m and o['speed'] < cfg.nudge_still_speed_mps
+                     and not getattr(tr, 'ever_moved', False) and now - getattr(tr, 'first_seen', now) >= cfg.nudge_still_s)
+            if not still:
+                continue
+            gap = o['s'] - s_ego - front - o['r']
+            if tr.id not in self.nudge_side and gap < 0.6 * cfg.nudge_ramp_m:
+                continue  # first seen too close to move over smoothly: stop for it
+            sides = [self.nudge_side[tr.id]] if tr.id in self.nudge_side else sorted(
+                (1, -1), key=lambda sd: abs(o['lat'] + sd * (o['r'] + need)))
+            for sd in sides:
+                off = o['lat'] + sd * (o['r'] + need)
+                if abs(off) > cfg.nudge_max_offset_m or (side_used and np.sign(off) != side_used and abs(off) > 0.05):
+                    continue
+                span = (grid >= o['s'] - front - 1) & (grid <= o['s'] + rear + 1)
+                room = np.minimum((room_l if off > 0 else room_r)[span], cfg.nudge_unknown_room_m * 1e6)
+                room = np.where(np.isinf((room_l if off > 0 else room_r)[span]), cfg.nudge_unknown_room_m, room)
+                if not len(room) or abs(off) + cfg.ego_half_width_m + cfg.nudge_curb_margin_m > float(room.min()):
+                    continue  # the kerb / road edge is too close on that side
+                if off > 0.5 and oncoming:
+                    continue  # would move into the oncoming lane with traffic coming
+                lo, hi = off - cfg.ego_half_width_m - 0.5, off + cfg.ego_half_width_m + 0.5
+                if any(q is not o and abs(q['s'] - o['s']) < front + rear + 4 and
+                       q['lat'] + q['r'] > lo and q['lat'] - q['r'] < hi for q in objs):
+                    continue  # something else is where the car would go
+                self.nudge_side[tr.id] = sd
+                side_used = side_used or int(np.sign(off))
+                self.nudges.append({'id': tr.id, 'cls': tr.cls, 's': o['s'], 'offset': off})
+                chosen.add(tr.id)
+                break
+        return chosen
+
+    def nudge_profile(self, s):
+        """Sideways offset (m, left +) of the planned path at route positions s, and the slow zone mask."""
+        cfg = self.cfg
+        s = np.asarray(s, float)
+        off, slow = np.zeros(s.shape), np.zeros(s.shape, bool)
+        for n in self.nudges:
+            a, b = n['s'] - cfg.lidar_to_front_m - 1.0, n['s'] + 2.2 + 1.0  # whole car beside the object
+            u_in = np.clip((s - (a - cfg.nudge_ramp_m)) / cfg.nudge_ramp_m, 0, 1)
+            u_out = np.clip(((b + cfg.nudge_ramp_m) - s) / cfg.nudge_ramp_m, 0, 1)
+            w = np.minimum(u_in * u_in * (3 - 2 * u_in), u_out * u_out * (3 - 2 * u_out))
+            o = n['offset'] * w
+            off = np.where(np.abs(o) > np.abs(off), o, off)
+            slow |= (s > a - cfg.nudge_ramp_m) & (s < b + cfg.nudge_ramp_m)
+        return off, slow
+
     def tracked_lead(self, t, objects, s_ego, now, v_ego):
         cfg, route = self.cfg, self.route
         if t != self.frame_t:  # a new detection frame
             self.frame_t = t
             dets = [(GROUPS.get(cls, 'vehicle'), cls, np.array([x, y, z]), (length, width, 1.5), rest[0] if rest else 0.0)
-                    for x, y, z, length, width, cls, score, *rest in objects if score >= cfg.min_detection_score]
+                    for x, y, z, length, width, cls, score, *rest in objects if score >= cfg.min_detection_score
+                    and not self.floating(x, y, z, cls, rest[1] if len(rest) > 1 else None)]
             self.tracker.step(t, dets)
             for tr in (tr for tr in self.tracker.tracks if tr.last_seen == t):  # matched or new this frame
                 tr.streak = getattr(tr, 'streak', 0) + 1 if t - getattr(tr, 'prev_seen', -1.0) < 0.15 else 1
                 tr.prev_seen = t
+                tr.first_seen = getattr(tr, 'first_seen', t)
+                if tr.hits >= 5 and float(np.hypot(*tr.velocity())) > 0.6:
+                    tr.ever_moved = True  # a person that walked: never passed around, even if it stops
             # a track is real after detections in consecutive frames; young tracks are dropped after a short gap, so
             # scattered false detections cannot chain into a confirmed obstacle
             self.tracker.tracks = [tr for tr in self.tracker.tracks
                                    if t - tr.last_seen <= (self.tracker.max_coast_s if tr.hits >= 5 else 0.3)]
+        passable = self.plan_nudges(s_ego, now)
         best, conflict = None, None
+        self.edge_passes = []
         for tr in self.tracker.tracks:
             if tr.hits < self.tracker.confirm_hits or (tr.hits < 5 and getattr(tr, 'streak', 1) < 2):
                 continue
+            if tr.id in passable:
+                continue  # a still small object the plan passes around (self.nudges): not a stop
             age = max(0.0, now - tr.t)
             vel = tr.velocity()
             x, y = tr.position() + vel * age
@@ -234,6 +750,24 @@ class RoutePlanner:
                                  max_heading=math.pi + 0.1, ahead_m=80.0)
             speed = float(np.hypot(*vel))
             if proj is not None and proj[0] > s_ego and abs(proj[1]) - width / 2 <= cfg.corridor_half_width_m:
+                toward = -math.copysign(1.0, proj[1]) * (-vel[0] * math.sin(float(route.at(proj[0])[3])) +
+                                                         vel[1] * math.cos(float(route.at(proj[0])[3])))
+                if toward > cfg.edge_toward_mps:
+                    tr.approach_t = now  # heading for the path: an obstacle for edge_hold_s
+                was_still = now - getattr(tr, 'still_t', -1e9) < 0.5
+                still = (now - getattr(tr, 'approach_t', -1e9) >= cfg.edge_hold_s and
+                         (speed < cfg.edge_still_mps or (was_still and speed < 2 * cfg.edge_still_mps)))
+                if still:
+                    tr.still_t = now
+                side = self.beside_path(x, y, tr.cls, proj[1], width, still)
+                if side == 'fixture':
+                    continue  # a pole / post / barrier of the map at the road edge, whatever the detector calls it
+                if side is not None:  # beside the path: pass it, slower the closer it is (plan())
+                    v_pass = (cfg.edge_pass_person_mps if tr.cls == 'person' else
+                              cfg.edge_pass_base_mps + cfg.edge_pass_gain_per_s * (side - cfg.edge_margin_m))
+                    self.edge_passes.append({'cls': tr.cls, 's': proj[0], 'clearance': round(side, 2),
+                                             'v': min(cfg.max_speed_mps, v_pass)})
+                    continue
                 h = float(route.at(proj[0])[3])
                 along = vel[0] * math.cos(h) + vel[1] * math.sin(h)
                 v_std = math.sqrt(max(float(np.trace(tr.P[2:4, 2:4])) / 2, 0.0)) if hasattr(tr, 'P') and tr.P.shape[0] >= 4 else 0.5
@@ -289,10 +823,25 @@ class RoutePlanner:
         cfg, route = self.cfg, self.route
         dt, n = 0.1, int(round(cfg.horizon_s / 0.1))
         ds = 0.5
-        reach = s_ego + np.arange(0.0, cfg.max_speed_mps * cfg.horizon_s + 60.0, ds)
-        reach = reach[reach <= route.length]
-        _, _, _, _, kap = route.at(reach)
-        v_static = np.minimum(cfg.max_speed_mps, np.sqrt(cfg.lateral_accel_mps2 / np.maximum(np.abs(kap), 1e-4)))
+        back = int(round(cfg.curve_back_m / ds))
+        ext = s_ego + np.arange(-back * ds, cfg.max_speed_mps * cfg.horizon_s + 60.0, ds)
+        ext = ext[ext <= route.length]
+        _, _, _, _, kap_ext = route.at(np.maximum(ext, 0.0))
+        v_ext = road_speed(cfg, kap_ext)  # curves and turns, reached by braking before them
+        if back > 0:  # the whole car, not just the LiDAR, must have left a curve before speeding up again
+            v_ext = np.lib.stride_tricks.sliding_window_view(np.pad(v_ext, (back, 0), mode='edge'), back + 1).min(axis=1)
+        reach, v_static = ext[back:], v_ext[back:]
+        if self.nudges:  # walking pace past objects the plan moves around
+            _, slow = self.nudge_profile(reach)
+            v_static = np.where(slow, np.minimum(v_static, cfg.nudge_speed_mps), v_static)
+        passing = np.zeros(len(reach), bool)
+        for e in self.edge_passes:  # still objects beside the path: their pass speed while the car is beside them
+            span = (reach > e['s'] - cfg.lidar_to_front_m - 1.0) & (reach < e['s'] + 2.2 + 1.0)
+            passing |= span & (v_static > e['v'])
+            v_static = np.where(span, np.minimum(v_static, e['v']), v_static)
+        v_road = v_static  # cap, curves and turns: to tell a speed-zone slowdown from a curve
+        if self.zones:
+            v_static = np.minimum(v_static, zone_limit(self.zones, reach))
         targets = [(route.length - 1.0, 'route_end', None)]
         for st in self.stops:
             if st['state'] == 'stopping' or (st['state'] == 'armed' and st['stop_s'] > s_ego - 3.0):
@@ -300,34 +849,58 @@ class RoutePlanner:
         for sig in self.signals:
             if sig['target']:
                 targets.append((sig['stop_s'], 'traffic_light', sig['id']))
+        for lt in self.left_turns:
+            if lt['state'] == 'yield':
+                targets.append((lt['wait_s'], 'yield_left_turn', lt['id']))
         stop_s, stop_kind, stop_id = min(targets)
 
-        def reachable(v_max):  # backward pass: every speed can slow to the next with comfort deceleration
-            v_max = v_max.copy()
-            for i in range(len(v_max) - 2, -1, -1):
-                v_max[i] = min(v_max[i], math.sqrt(v_max[i + 1] ** 2 + 2 * cfg.comfort_decel_mps2 * ds))
-            return v_max
-        v_curve = reachable(v_static)  # curves only, to label why the plan slows
-        v_allow = reachable(np.where(reach >= stop_s, 0.0, v_static))
+        # The speed allowed at each point ahead: cap, curves (held until the rear of the car has left), turns, zones,
+        # and the stop target, approached on a soft final curve (final_decel_mps2) so a stop eases in.
+        lim = np.where(reach >= stop_s, 0.0,
+                       np.minimum(v_static, np.sqrt(2 * cfg.final_decel_mps2 * np.maximum(stop_s - reach, 0.0))))
         t_arr, s_arr, v_arr, a_arr, reason = [0.0], [s_ego], [v0], [], []
         s, v = s_ego, v0
+        a_prev = self.prev_a
+        jerk = cfg.jerk_mps3 * dt
+        brake_start = min(cfg.brake_start_decel_mps2, 0.8 * cfg.final_decel_mps2)  # see final_decel_mps2
         for k in range(n):
-            step = max(v * dt + 0.5 * cfg.max_accel_mps2 * dt * dt, 0.05)
-            target = float(np.interp(s + step, reach, v_allow)) if len(reach) > 1 else 0.0
-            a = (target * target - v * v) / (2 * step)  # exactly the allowed speed one step ahead
-            here = float(np.interp(s + step, reach, v_curve)) if len(reach) > 1 else 0.0
-            why = stop_kind if target < here - 0.05 else ('curve' if target < cfg.max_speed_mps - 0.05 else 'cruise')
+            # Braking: the constant deceleration that just reaches the most demanding lower speed ahead. Started as
+            # soon as it exceeds brake_start_decel_mps2, i.e. early and gently, not at the last moment.
+            a_req, bind = 0.0, None
+            if len(reach) > 1:
+                d = reach - s
+                m = (d > 0.05) & (lim < v)
+                if m.any():
+                    need = (v * v - lim[m] ** 2) / (2 * d[m])
+                    j = int(np.argmax(need))
+                    a_req, bind = float(need[j]), int(np.nonzero(m)[0][j])
+            # Speeding up / holding: towards the speed allowed where the car is (after a curve, once the whole car is out).
+            here = float(np.interp(s + 0.5, reach, lim)) if len(reach) > 1 else 0.0
+            a = min(cfg.max_accel_mps2, (here - v) / cfg.speed_lookahead_s)
+            braking = bind is not None and a_req > brake_start
+            if braking:
+                a = min(a, -a_req)
+                why = (stop_kind if lim[bind] < v_static[bind] - 0.05 else  # the stop (or its soft final curve) binds
+                       'zone' if self.zones and v_static[bind] < v_road[bind] - 0.05 else
+                       'pass_by' if passing[bind] else 'curve')
+            else:
+                road_here = float(np.interp(s + 0.5, reach, v_road)) if len(reach) > 1 else 0.0
+                why = ('zone' if self.zones and here < road_here - 0.05 else
+                       'pass_by' if passing.any() and passing[min(int(np.searchsorted(reach, s + 0.5)), len(reach) - 1)] else
+                       'curve' if here < cfg.max_speed_mps - 0.05 else 'cruise')
             if lead is not None:
                 gap0, v_lead, _ = lead
                 gap = gap0 + v_lead * (k * dt) - (s - s_ego)
                 desired = cfg.standstill_gap_m + v * cfg.time_gap_s + v * (v - v_lead) / (
                     2 * math.sqrt(cfg.max_accel_mps2 * cfg.comfort_decel_mps2))
                 interaction = cfg.max_accel_mps2 * (max(desired, cfg.standstill_gap_m) / max(gap, 0.1)) ** 2
-                a_idm = cfg.max_accel_mps2 * (1 - (v / max(target, 0.1)) ** 4) - interaction
+                # free-road term against the cap: stops, curves and zones are already in `a` (the lower one wins).
+                # Against `target` it exploded near a stop line ((v / 0.1)^4) and asked -15 m/s^2 at 0.2 m/s.
+                a_idm = cfg.max_accel_mps2 * (1 - (v / max(cfg.max_speed_mps, 0.1)) ** 4) - interaction
                 if a_idm < a:
                     a = a_idm
                     why = 'follow' if interaction > 0.1 else why  # the front vehicle is what holds the plan back
-            if why in ('cruise', 'curve'):  # above the cap or a curve speed: slow comfortably, brake hard only to stop
+            if why in ('cruise', 'curve', 'zone'):  # above the cap or a curve speed: slow comfortably, brake hard only to stop
                 a = max(a, -cfg.comfort_decel_mps2)
             hardest = cfg.max_decel_mps2
             if lead is not None and why == 'follow':  # cannot stop in time with max_decel: brake harder
@@ -335,8 +908,17 @@ class RoutePlanner:
                 if v * v > 2 * cfg.max_decel_mps2 * max(room, 0.01):
                     hardest = cfg.emergency_decel_mps2
             a = float(np.clip(a, -hardest, cfg.max_accel_mps2))
+            urgent = a < -cfg.comfort_decel_mps2 or a_req > cfg.comfort_decel_mps2
+            if lead is not None and why == 'follow' and a < a_prev:  # closing fast on the car ahead: never delay braking
+                closing = v - lead[1]
+                urgent = urgent or (closing > 0.1 and (lead[0] + lead[1] * (k * dt) - (s - s_ego)) / closing < 4.0)
+            if a > a_prev + jerk:  # comfort: acceleration changes at most jerk_mps3, except urgent braking
+                a = a_prev + jerk
+            elif a < a_prev - jerk and not urgent:
+                a = a_prev - jerk
             if v <= 0.0 and a < 0:
                 a = 0.0
+            a_prev = a
             v_next = max(0.0, v + a * dt)
             s += 0.5 * (v + v_next) * dt
             v = v_next
@@ -346,13 +928,25 @@ class RoutePlanner:
             a_arr.append(a)
             reason.append(why)
         a_arr.append(a_arr[-1] if a_arr else 0.0)
+        self.prev_a = a_arr[0] if v0 > 0.05 or a_arr[0] > 0 else 0.0
         s_arr = np.array(s_arr)
         x, y, z, h, kap = route.at(s_arr)
         # Start at the vehicle and blend onto the route (smoothstep over max(8 m, 2 s of travel)).
         u = np.clip((s_arr - s_ego) / max(8.0, 2.0 * v0), 0, 1)
-        offset = lateral * (1 - u * u * (3 - 2 * u))
+        o0 = self.nudge_profile([s_ego])[0][0] if self.nudges else 0.0
+        offset = (lateral - o0) * (1 - u * u * (3 - 2 * u))  # blend from the car onto the (nudged) path
+        nudge = None
+        if self.nudges:
+            o, _ = self.nudge_profile(s_arr)
+            offset = offset + o
+            grid_s = np.arange(max(s_ego - 5.0, 0.0), min(s_arr[-1] + 30.0, route.length), 1.0)
+            gx, gy, _, _, _ = route.at(grid_s)
+            go, _ = self.nudge_profile(grid_s)
+            nudge = {'points': np.c_[gx, gy, go].round(3).tolist(),
+                     'objects': [{'id': int(n['id']), 'class': n['cls'], 's': round(n['s'], 1),
+                                  'offset': round(n['offset'], 2)} for n in self.nudges]}
         x, y = x - np.sin(h) * offset, y + np.cos(h) * offset
         v_arr = np.array(v_arr)
         return {'t': np.array(t_arr), 's': s_arr, 'x': x, 'y': y, 'z': z, 'v': v_arr, 'ax': np.array(a_arr),
                 'ay': v_arr ** 2 * kap, 'kappa': kap, 'reason': reason[0] if reason else 'cruise',
-                'stop': (stop_s, stop_kind, stop_id)}
+                'stop': (stop_s, stop_kind, stop_id), 'nudge': nudge}

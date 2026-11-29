@@ -14,6 +14,15 @@ and stop lines):
   crossing_car  a car crosses the route ahead            oncoming     oncoming cars and parked cars (no braking wanted)
   stop_and_go   the car ahead speeds up and slows down   dense        several of the above at once
   replay        the recorded traffic of a drive (datasets/prediction/*.npz) around the ego
+  free_drive    the whole loop from standstill with no traffic (curves, turns, stop signs, speed zones): comfort
+  edge_still_ped / edge_ped_steps_out  a person standing still 0.3-0.9 m beyond the car's side (passed slower), or
+      stepping into the lane when the car is 40-90 % of the way there
+  static_cone / static_cone_oncoming / ped_stops_in_lane  a still small object in the lane seen as a person (pass
+                around slowly if there is room; not into an oncoming car); a pedestrian who walked in and stopped (stop)
+  intersection_oncoming(_yellow)  an oncoming car on its HD-map lane through an intersection: crossing the ego's left turn at
+                intersections 0 / 2 / 3 (timed to meet it, does not yield), or passing by at 1 / 4 (ego straight);
+                scored: collisions, who crossed first, post-encroachment time, yielding, braking for passing cars;
+                _yellow: at the signalized left turns (2, 3) the light turns yellow 1-4 s before the ego reaches it
   light_red / light_green / light_yellow (turns yellow 0.5-6 s before the car arrives) / light_cycle (random
   fixed-time cycle) / light_red_queue (red with stopped cars at the line): the signalized intersections of
   planner_core.load_signals; colours seen like the front camera (88 / 34 / 20 % per frame at 0-20 / 20-40 / 40-60 m,
@@ -43,7 +52,8 @@ import time
 os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
 import numpy as np
 
-from planner_core import PlannerConfig, RoutePlanner, load_signals, load_stops
+from planner_core import (PlannerConfig, RoutePlanner, lane_chain as core_lane_chain, load_left_turns, load_road_room,
+                          load_signals, load_stops, route_crossing)
 from route_geometry import Route
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -52,6 +62,11 @@ EGO_LENGTH, EGO_WIDTH = 4.48, 1.791  # 2025 Nissan LEAF
 SCENARIOS = ['slow_lead', 'lead_brakes', 'stopped_car', 'cut_in', 'pull_out', 'crossing_ped', 'crossing_car',
              'oncoming', 'stop_and_go', 'dense']
 LIGHT_SCENARIOS = ['light_red', 'light_green', 'light_yellow', 'light_cycle', 'light_red_queue']
+INTERSECTION_SCENARIOS = ['intersection_oncoming', 'intersection_oncoming_yellow']
+CONE_SCENARIOS = ['static_cone', 'static_cone_oncoming', 'ped_stops_in_lane', 'edge_still_ped', 'edge_ped_steps_out']
+# Oncoming HD-map lanes at the route's intersections (2026-11-27 map): (intersection, lane, crosses the route).
+# The route turns left at 0, 2 and 3, across the oncoming lanes; at 1 and 4 it goes straight and they pass by.
+ONCOMING = [(0, 167, True), (2, 193, True), (3, 208, True), (3, 209, True), (1, 179, False), (4, 212, False)]
 CAR, PED = (4.6, 1.85), (0.6, 0.6)
 LIGHT_DETECT = ((20.0, 0.88), (40.0, 0.34), (60.0, 0.20))  # front-camera colour found per frame by range (measured)
 LANE_W = 3.4
@@ -114,6 +129,136 @@ def overlap(a, b):
     return True
 
 
+class PathActor(Actor):
+    """A road user driving along a fixed polyline (an HD-map lane chain) at a set speed; d = distance along it."""
+
+    def __init__(self, kind, size, xy, v, start=0.0, d0=0.0):
+        super().__init__(kind, size, v=v, start=start)
+        self.path = np.asarray(xy, float)
+        self.cum = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(self.path, axis=0), axis=1))]
+        self.d = d0
+        self.xy = None
+
+    def update(self, t, dt):
+        if t >= self.start:
+            self.d += self.v * dt
+
+    def present(self, t):
+        return t >= self.start and self.d <= self.cum[-1]
+
+    def pose(self):
+        d = min(max(self.d, 0.0), self.cum[-1])
+        i = min(int(np.searchsorted(self.cum, d, side='right')) - 1, len(self.path) - 2)
+        f = (d - self.cum[i]) / max(self.cum[i + 1] - self.cum[i], 1e-9)
+        p = self.path[i] + f * (self.path[i + 1] - self.path[i])
+        h = math.atan2(*(self.path[i + 1] - self.path[i])[::-1])
+        return float(p[0]), float(p[1]), h
+
+
+_HD = {}
+
+
+def lane_chain(map_dir, lane_id, back_m=80.0, ahead_m=30.0):
+    """HD-map lane chain (planner_core.lane_chain) with the map's lanes cached per map."""
+    if map_dir not in _HD:
+        layers = json.loads((Path(map_dir) / 'hdmap/hdmap3d_enu.json').read_text())['layers']
+        _HD[map_dir] = {e['id']: e for e in layers['lane_centerline']}
+    return core_lane_chain(_HD[map_dir], lane_id, back_m, ahead_m)
+
+
+def make_cone_scenario(name, route, rng, cfg):
+    """A small object in the lane that the detector reports as a person. static_cone: it stands still (the plan should
+    pass around it if there is room, slowly); static_cone_oncoming: plus an oncoming car in the next lane while the ego
+    gets there (no moving left into it); ped_stops_in_lane: a pedestrian walks in and stops there (it moved, so the
+    ego must stop, not pass). Returns (s0, v0, actors, the object)."""
+    s0 = float(rng.uniform(20.0, route.length - 200.0))
+    v0 = float(rng.uniform(0.6, 1.0) * cfg.max_speed_mps)
+    front = s0 + cfg.lidar_to_front_m
+    d = float(rng.uniform(25, 60))
+    lat = float(rng.uniform(-1.2, 1.2))
+    actors = []
+    if name in ('edge_still_ped', 'edge_ped_steps_out'):
+        # a person standing still beside the path, 0.3-0.9 m beyond the car's side (passed slower, not stopped for);
+        # edge_ped_steps_out: walks into the lane at 1.4 m/s when the car is 40-90 % of the way there
+        side = float(rng.choice([-1, 1]))
+        lat = side * (cfg.ego_half_width_m + PED[1] / 2 + float(rng.uniform(0.3, 0.9)))
+        ped = Actor('ped', PED, route, s=front + d, lat=lat, v=0.0)
+        if name == 'edge_ped_steps_out':
+            def step_out(a, t, dt):
+                a.lat_target, a.lat_rate = 0.0, 1.4
+            ped.script.append((float(rng.uniform(0.4, 0.9)) * d / max(v0, 0.5), step_out))
+        actors.append(ped)
+        return s0, v0, actors, ped
+    if name == 'ped_stops_in_lane':
+        side = float(rng.choice([-1, 1]))
+        ped = free_actor_at(route, front + d, side, 4.0, 'ped', PED, 1.3, 0.0)
+        ped.script.append((4.0 / 1.3 + float(rng.uniform(0.0, 0.8)), lambda a, t, dt: setattr(a, 'v', 0.0)))
+        actors.append(ped)
+        return s0, v0, actors, ped
+    cone = Actor('ped', (0.5, 0.5), route, s=front + d, lat=lat, v=0.0)
+    actors.append(cone)
+    if name == 'static_cone_oncoming':
+        o = Actor('car', CAR, route, s=front + d + float(rng.uniform(15, 50)), lat=-LANE_W * -1, v=float(rng.uniform(3, 7)))
+        o.direction = -1.0  # oncoming, in the lane to the left of the route
+        actors.append(o)
+    return s0, v0, actors, cone
+
+
+def box_distance(box, x, y):
+    """Distance from a point to a convex quadrilateral (0 inside)."""
+    p = np.array([x, y])
+    inside_ = all(((box[(i + 1) % 4] - box[i])[0] * (p - box[i])[1] - (box[(i + 1) % 4] - box[i])[1] * (p - box[i])[0]) >= 0
+                  for i in range(4)) or all(((box[(i + 1) % 4] - box[i])[0] * (p - box[i])[1] - (box[(i + 1) % 4] - box[i])[1] * (p - box[i])[0]) <= 0
+                                            for i in range(4))
+    if inside_:
+        return 0.0
+    best = 1e9
+    for i in range(4):
+        a, b = box[i], box[(i + 1) % 4]
+        t = float(np.clip((p - a) @ (b - a) / max((b - a) @ (b - a), 1e-9), 0, 1))
+        best = min(best, float(np.linalg.norm(p - (a + t * (b - a)))))
+    return best
+
+
+def make_intersection_scenario(name, route, rng, cfg, map_dir):
+    """An oncoming car on its HD-map lane through one of the route's intersections. Crossing cases (the ego turns left
+    across it) are timed to reach the crossing point around when the ego does; passing cases (ego straight) check that
+    the ego does not brake for traffic that stays in its own lane. Returns (s0, v0, actors, conflict info)."""
+    pool = [o for o in ONCOMING if o[2] and o[0] in (2, 3)] if name.endswith('_yellow') else ONCOMING
+    inter, lane, crosses = pool[int(rng.integers(len(pool)))]
+    path = lane_chain(map_dir, lane)
+    layers = json.loads((Path(map_dir) / 'hdmap/hdmap3d_enu.json').read_text())['layers']
+    poly = np.array(next(e for e in layers['intersection'] if e['id'] == inter)['points'])[:, :2]
+    from planner_core import inside
+    ins = inside(np.c_[route.x, route.y], poly)
+    idx = np.nonzero(ins)[0]
+    entry_s, exit_s = float(route.s[idx[0]]), float(route.s[idx[-1]])
+    if entry_s < 60:  # the loop's first intersection: the route starts inside it, use the later pass
+        idx = idx[route.s[idx] > 60]
+        entry_s, exit_s = float(route.s[idx[0]]), float(route.s[idx[-1]])
+    s0 = entry_s - float(rng.uniform(35, 70))
+    v0 = float(rng.uniform(0.6, 1.0) * cfg.max_speed_mps)
+    speed = float(rng.uniform(4.0, 8.0))
+    cp = route_crossing(route, entry_s - 5, exit_s + 5, path)
+    if cp is not None:
+        s_c, d_c = cp
+        # when the ego's front would reach the crossing (slower through the turn), and a car arriving around then
+        eta = (s_c - s0 - cfg.lidar_to_front_m) / max(0.8 * v0, 1.0)
+        arrive = eta + float(rng.uniform(-3.0, 1.5))
+    else:  # passes by: reach the middle of the intersection while the ego is around it
+        s_c, d_c = None, float(np.argmin(np.hypot(path[:, 0] - poly[:, 0].mean(), path[:, 1] - poly[:, 1].mean())))
+        d_c = float(np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))][int(d_c)])
+        arrive = (entry_s - s0) / max(v0, 1.0) + float(rng.uniform(-2.0, 2.0))
+    d0 = d_c - speed * arrive
+    start = 0.0 if d0 >= 0 else -d0 / speed
+    actor = PathActor('car', CAR, path, speed, start=start, d0=max(d0, 0.0))
+    scripts = {}
+    if name.endswith('_yellow'):  # green until the ego is 1-4 s from the line, then 3 s yellow, then red for 15 s
+        scripts[inter] = DilemmaLight(float(rng.uniform(1.0, 4.0)), 15.0)
+    return s0, v0, [actor], scripts, {'intersection': inter, 'lane': lane, 'crosses': crosses and cp is not None,
+                             's_c': s_c, 'd_c': d_c, 'actor_speed': round(speed, 2)}
+
+
 def free_actor_at(route, s, side, dist, kind, size, speed, start):
     """An actor that crosses the route at arc length s, starting dist metres to one side."""
     x, y, _, h, _ = route.at(s)
@@ -138,6 +283,8 @@ def make_scenario(name, route, stops, rng, cfg):
         actors.append(a)
         return a
 
+    if name == 'free_drive':  # the whole loop from standstill, no traffic: curves, turns, stop signs, zones
+        return 20.0, 0.0, []
     if name == 'slow_lead':
         car_ahead(rng.uniform(15, 40), rng.uniform(0.2, 0.6) * vmax)
     elif name == 'lead_brakes':
@@ -294,14 +441,23 @@ def run_episode(job):
     cfg = PlannerConfig(**opts['cfg'])
     stops = load_stops(route, Path(opts['map']), cfg)
     signals = load_signals(route, Path(opts['map']), cfg)
-    scripts, light_sig, replay = {}, None, None
+    scripts, light_sig, replay, conflict, cone_obj = {}, None, None, None, None
     if name == 'replay':
         s0, v0, actors, replay = replay_scenario(opts['dataset'], route, rng, cfg)
     elif name.startswith('light_'):
         s0, v0, actors, scripts, light_sig = make_light_scenario(name, route, signals, rng, cfg)
+    elif name in CONE_SCENARIOS:
+        s0, v0, actors, cone_obj = make_cone_scenario(name, route, rng, cfg)
+    elif name in INTERSECTION_SCENARIOS:
+        s0, v0, actors, scripts, conflict = make_intersection_scenario(name, route, rng, cfg, opts['map'])
+        light_sig = next((sg for sg in signals if sg['id'] in scripts), None)
     else:
         s0, v0, actors = make_scenario(name, route, stops, rng, cfg)
     planner = RoutePlanner(route, stops, cfg, signals)
+    planner.left_turns = load_left_turns(route, Path(opts['map']), cfg)
+    planner.road_room = load_road_room(route, Path(opts['map']))
+    ego_lat = 0.0  # sideways from the route (left +): follows the plan's offset when passing around something
+    cone_m = {'min_clearance_m': 99.0, 'passed': False, 'stopped_before': False, 'max_offset_m': 0.0}
     truth = {sig['id']: scripts.get(sig['id'], lambda t: 'green') for sig in signals}
     lm = {'red_runs': 0, 'crossed_on': None, 'stop_gap_m': None, 'green_wait_s': None, 'stopped_on_green_s': 0.0,
           'yellow_decision': None}
@@ -318,7 +474,7 @@ def run_episode(job):
         if s >= route.length - 5:
             break
         ex, ey, _, eh, _ = route.at(s)
-        ex, ey, eh = float(ex), float(ey), float(eh)
+        ex, ey, eh = float(ex) - math.sin(float(eh)) * ego_lat, float(ey) + math.cos(float(eh)) * ego_lat, float(eh)
         for act in actors:
             act.update(t, DT)
         objects = replay(t, (ex, ey)) if replay else []
@@ -334,7 +490,10 @@ def run_episode(job):
             planner.observe_light(sig['id'], colour, t)
         planner.update_signals(s, v, t)
         lead = planner.lead_vehicle(frame_t, frame + objects, s, now=t, v_ego=v)
-        p = planner.plan(s, 0.0, max(0.0, v + rng.normal(0, 0.05)), lead)
+        planner.update_left_turns(s, t)
+        p = planner.plan(s, ego_lat, max(0.0, v + rng.normal(0, 0.05)), lead)
+        target_lat = float(planner.nudge_profile([s])[0][0]) if planner.nudges else 0.0
+        ego_lat += (target_lat - ego_lat) * DT / 0.5  # steering follows the planned offset with a 0.5 s lag
         a_cmd = float(p['ax'][0])
         m['max_jerk'] = max(m['max_jerk'], abs(a_cmd - a_prev_cmd) / DT)
         a_prev_cmd = a_cmd
@@ -367,6 +526,29 @@ def run_episode(job):
             if state == 'green' and v < 0.5 and 0 <= to_line < 15 and name != 'light_red_queue' and not stopped_at_red:
                 lm['stopped_on_green_s'] += DT
         m['max_decel'] = max(m['max_decel'], -a)
+        if cone_obj is not None and cone_obj.present(t):  # clearance from the car's body to the object
+            cx_, cy_, _ = cone_obj.pose()
+            body = box_corners(ex + math.cos(eh) * (cfg.lidar_to_front_m - EGO_LENGTH / 2),
+                               ey + math.sin(eh) * (cfg.lidar_to_front_m - EGO_LENGTH / 2), eh, EGO_LENGTH, EGO_WIDTH)
+            clear = box_distance(body, cx_, cy_) - cone_obj.length / 2
+            cone_m['min_clearance_m'] = round(min(cone_m['min_clearance_m'], clear), 2)
+            cone_m['max_offset_m'] = round(max(cone_m['max_offset_m'], abs(ego_lat)), 2)
+            along_c = (cx_ - ex) * math.cos(eh) + (cy_ - ey) * math.sin(eh)
+            if along_c < -3.0:
+                cone_m['passed'] = True
+            if v < 0.1 and 0 < along_c < 20:
+                cone_m['stopped_before'] = True
+        if conflict is not None:  # who passed the crossing point first, and the time between the two
+            ax_, ay_, _ = actors[0].pose()
+            conflict['min_dist_m'] = round(min(conflict.get('min_dist_m', 99.0), math.hypot(ax_ - ex, ay_ - ey)), 2)
+            if conflict['s_c'] is not None:
+                if 't_ego' not in conflict and s + cfg.lidar_to_front_m >= conflict['s_c']:
+                    conflict['t_ego'] = t
+                if 't_car' not in conflict and actors[0].d >= conflict['d_c']:
+                    conflict['t_car'] = t
+            if v < 0.3 and any(lt['state'] == 'yield' for lt in planner.left_turns):
+                conflict['stopped_for_it'] = True
+            conflict['max_decel'] = round(max(conflict.get('max_decel', 0.0), -a), 2)
         if a < -3.0 and not braking:
             m['hard_brakes'] += 1
         braking = a < -3.0
@@ -413,6 +595,14 @@ def run_episode(job):
                           'light_seen': next((sg['state'] for sg in planner.signals if light_sig and sg['id'] == light_sig['id']), None),
                           'to_line': round(light_sig['line_s'] - s - cfg.lidar_to_front_m, 2) if light_sig else None})
     m['progress_m'] = s - s0
+    if cone_obj is not None:
+        m['cone'] = cone_m
+    if conflict is not None:
+        te, tc = conflict.pop('t_ego', None), conflict.pop('t_car', None)
+        conflict['order'] = (None if conflict['s_c'] is None else 'car_first' if tc is not None and (te is None or tc < te)
+                             else 'ego_first' if te is not None else 'neither')
+        conflict['pet_s'] = None if te is None or tc is None else round(abs(te - tc), 2)
+        m['conflict'] = conflict
     if light_sig is not None:
         m.update(lm, signal=light_sig['id'], stopped_on_green_s=round(lm['stopped_on_green_s'], 2))
     passed = {st['id'] for st in stops if s > st['stop_s'] + 2.0}  # an episode ending mid-stop is not a run line
@@ -517,6 +707,27 @@ def main():
                          'max_decel_p95': round(float(np.percentile(col('max_decel'), 95)), 2),
                          'stops_run': int(col('stops_run').sum()),
                          'mean_progress_m': round(float(col('progress_m').mean()), 1)}
+        if name in CONE_SCENARIOS:
+            cs = [e['cone'] for e in eps if 'cone' in e]
+            summary[name].update({
+                'passed_without_stopping': int(sum(c['passed'] and not c['stopped_before'] for c in cs)),
+                'stopped_before_it': int(sum(c['stopped_before'] for c in cs)),
+                'min_clearance_m': round(min((c['min_clearance_m'] for c in cs), default=99.0), 2),
+                'clearance_under_0_5m': int(sum(c['min_clearance_m'] < 0.5 for c in cs)),
+                'max_offset_m': round(max((c['max_offset_m'] for c in cs), default=0.0), 2)})
+        if name in INTERSECTION_SCENARIOS:
+            cross = [e for e in eps if e.get('conflict', {}).get('crosses')]
+            passing = [e for e in eps if e.get('conflict') and not e['conflict'].get('crosses')]
+            pets = [e['conflict']['pet_s'] for e in cross if e['conflict'].get('pet_s') is not None]
+            summary[name].update({
+                'crossing_episodes': len(cross), 'crossing_collisions': int(sum(e['collision'] for e in cross)),
+                'order': dict(Counter(e['conflict']['order'] for e in cross)),
+                'pet_s_min': round(min(pets), 2) if pets else None,
+                'pet_under_1_5s': int(sum(p_ < 1.5 for p_ in pets)),
+                'yielded': int(sum(bool(e['conflict'].get('stopped_for_it')) for e in cross)),
+                'passing_episodes': len(passing),
+                'passing_hard_brakes': int(sum(e['conflict'].get('max_decel', 0) > 2.0 for e in passing)),
+                'passing_collisions': int(sum(e['collision'] for e in passing))})
         if name.startswith('light_'):
             gaps_ = [e['stop_gap_m'] for e in eps if e.get('stop_gap_m') is not None]
             waits = [e['green_wait_s'] for e in eps if e.get('green_wait_s') is not None]
@@ -538,6 +749,13 @@ def main():
     for name in args.scenarios:
         if name in summary:
             print(f'{name:14s}' + ''.join(f"{str(summary[name][k]):>20s}" for k in keys))
+    for name in (n for n in args.scenarios if n in CONE_SCENARIOS and n in summary):
+        ck = ['passed_without_stopping', 'stopped_before_it', 'min_clearance_m', 'clearance_under_0_5m', 'max_offset_m']
+        print(f"\n{name}: collisions={summary[name]['collisions']}  " + '  '.join(f'{k}={summary[name][k]}' for k in ck))
+    for name in (n for n in args.scenarios if n in INTERSECTION_SCENARIOS and n in summary):
+        ik = ['crossing_episodes', 'crossing_collisions', 'order', 'yielded', 'pet_s_min', 'pet_under_1_5s',
+              'passing_episodes', 'passing_hard_brakes', 'passing_collisions']
+        print(f"\n{name}: " + '  '.join(f'{k}={summary[name][k]}' for k in ik))
     lights = [n for n in args.scenarios if n.startswith('light_') and n in summary]
     if lights:
         lk = ['red_runs', 'crossed_on', 'yellow_decisions', 'stop_gap_to_line_m_median', 'green_wait_s_median', 'episodes_stopped_on_green']

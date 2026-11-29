@@ -23,7 +23,7 @@ target_include_directories(pointpillars_core PRIVATE
 target_link_libraries(pointpillars_core PRIVATE CUDA::cudart "${TENSORRT_LIBRARY}")
 target_compile_options(pointpillars_core PRIVATE
   $<$<COMPILE_LANGUAGE:CXX>:-Wno-deprecated-declarations>)
-add_library(bev_lidar_detector SHARED src/detector.cpp src/centerpoint_detector.cpp src/centerpoint_vfe.cu
+add_library(bev_lidar_detector SHARED src/detector.cpp src/centerpoint_detector.cpp src/centerpoint_vfe.cu src/centerpoint_gpu_pillars.cu
   src/sweep_accumulator.cpp)
 target_include_directories(bev_lidar_detector PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

@@ -1,4 +1,5 @@
 #include "bev_lidar_detection/centerpoint_detector.hpp"
+#include "centerpoint_gpu_pillars.hpp"
 #include "centerpoint_vfe.hpp"
 
 #include <NvInfer.h>
@@ -156,8 +157,68 @@ class CenterPointDetector::Impl {
     model_points_.reserve(CenterPointDetector::max_points);
     model_ages_.reserve(CenterPointDetector::max_points);
     point_pillar_.reserve(CenterPointDetector::max_points);
+    check(gpu_pillars_.allocate(CenterPointDetector::max_points), "GPU pillar buffers");
   }
-  ~Impl() { if (stream_) cudaStreamDestroy(stream_); }
+  ~Impl() {
+    for (auto &slot : slots_) if (slot.ptr) cudaFree(slot.ptr);
+    if (stream_) cudaStreamDestroy(stream_);
+  }
+
+  std::vector<Box3D> infer_sweeps(const std::vector<SweepRef> &sweeps) {
+    const auto start = Clock::now();
+    stats_ = {};
+    std::size_t total = 0;
+    for (const auto &s : sweeps) total += s.points ? s.points->size() : 0;
+    stats_.input_points = total;
+    if (total > CenterPointDetector::max_points) throw std::invalid_argument("CenterPoint input exceeds its point limit");
+    // Device copies of the sweeps: keep the ones still listed, upload only new ones.
+    for (auto &slot : slots_) slot.keep = false;
+    for (const auto &s : sweeps)
+      for (auto &slot : slots_) if (slot.n >= 0 && slot.key == s.key) slot.keep = true;
+    std::vector<GpuSweep> gpu;
+    for (const auto &s : sweeps) {
+      const int n = s.points ? static_cast<int>(s.points->size()) : 0;
+      Slot *slot = nullptr;
+      for (auto &x : slots_) if (x.n >= 0 && x.key == s.key && x.n == n) slot = &x;
+      if (!slot) {
+        for (auto &x : slots_) if (!x.keep) { slot = &x; break; }
+        if (!slot) { slots_.emplace_back(); slot = &slots_.back(); }
+        if (slot->capacity < static_cast<std::size_t>(n)) {
+          if (slot->ptr) check(cudaFree(slot->ptr), "sweep buffer free");
+          slot->ptr = nullptr;
+          slot->capacity = static_cast<std::size_t>(n) + static_cast<std::size_t>(n) / 4;
+          check(cudaMalloc(reinterpret_cast<void **>(&slot->ptr), slot->capacity * sizeof(float4)), "sweep buffer");
+        }
+        if (n) check(cudaMemcpyAsync(slot->ptr, s.points->data(), static_cast<std::size_t>(n) * sizeof(float4),
+                                     cudaMemcpyHostToDevice, stream_), "sweep upload");
+        slot->key = s.key;
+        slot->n = n;
+        slot->keep = true;
+      }
+      GpuSweep g{slot->ptr, n, {}, s.age};
+      for (int k = 0; k < 12; ++k) g.tf.m[k] = s.newest_from_sweep[k];
+      gpu.push_back(g);
+    }
+    int pillars = 0, accepted = 0;
+    check(gpu_pillars_.run(gpu, config_.z_offset, config_.intensity_scale, d_points_.ptr, d_ages_.ptr, d_offsets_.ptr,
+                           d_flat_index_.ptr, pillars, accepted, stream_), "GPU pillars");
+    stats_.accepted_points = static_cast<std::size_t>(accepted);
+    stats_.input_pillars = stats_.accepted_pillars = static_cast<std::size_t>(pillars);
+    const auto pre_end = Clock::now();
+    stats_.preprocess_ms = ms(start, pre_end);
+    std::vector<Box3D> out;
+    if (pillars) {
+      ages_used_ = true;
+      run_device(static_cast<std::size_t>(pillars));
+      const auto net_end = Clock::now();
+      stats_.inference_ms = ms(pre_end, net_end);
+      out = decode();
+      stats_.postprocess_ms = ms(net_end, Clock::now());
+    }
+    stats_.output_boxes = out.size();
+    stats_.processing_ms = ms(start, Clock::now());
+    return out;
+  }
 
   std::vector<Box3D> infer(const std::vector<PointXYZI> &points, const std::vector<float> *ages) {
     const auto start = Clock::now();
@@ -272,7 +333,6 @@ class CenterPointDetector::Impl {
   }
 
   void run_network(std::size_t pillars) {
-    const int p = static_cast<int>(pillars);
     check(cudaMemcpyAsync(d_points_.ptr, points_.ptr, model_points_.size() * sizeof(float4),
                           cudaMemcpyHostToDevice, stream_), "points upload");
     check(cudaMemcpyAsync(d_offsets_.ptr, offsets_.ptr, (pillars + 1) * sizeof(int),
@@ -282,6 +342,12 @@ class CenterPointDetector::Impl {
     if (ages_used_)
       check(cudaMemcpyAsync(d_ages_.ptr, ages_.ptr, model_points_.size() * sizeof(float),
                             cudaMemcpyHostToDevice, stream_), "ages upload");
+    run_device(pillars);
+  }
+
+  // Pillar features, network and download from the device buffers (points, ages, offsets, flat index).
+  void run_device(std::size_t pillars) {
+    const int p = static_cast<int>(pillars);
     check(launch_centerpoint_vfe(d_points_.ptr, ages_used_ ? d_ages_.ptr : nullptr, d_offsets_.ptr, d_flat_index_.ptr, p, d_weights_.ptr,
                                  d_canvas_.ptr, stream_), "CenterPoint VFE");
     if (!context_->enqueueV3(stream_)) throw std::runtime_error("CenterPoint TensorRT enqueue failed");
@@ -372,6 +438,15 @@ class CenterPointDetector::Impl {
   std::vector<int> touched_;
   std::vector<std::uint32_t> pillar_count_;
   std::vector<float4> model_points_;
+  struct Slot {
+    std::int64_t key = 0;
+    float4 *ptr = nullptr;
+    std::size_t capacity = 0;
+    int n = -1;
+    bool keep = false;
+  };
+  std::vector<Slot> slots_;
+  GpuPillarizer gpu_pillars_;
 };
 
 CenterPointDetector::CenterPointDetector(const CenterPointConfig &c) : impl_(std::make_unique<Impl>(c)) {}
@@ -379,6 +454,9 @@ CenterPointDetector::~CenterPointDetector() = default;
 std::vector<Box3D> CenterPointDetector::infer(const std::vector<PointXYZI> &p) { return impl_->infer(p, nullptr); }
 std::vector<Box3D> CenterPointDetector::infer(const std::vector<PointXYZI> &p, const std::vector<float> &ages) {
   return impl_->infer(p, &ages);
+}
+std::vector<Box3D> CenterPointDetector::infer_sweeps(const std::vector<SweepRef> &sweeps) {
+  return impl_->infer_sweeps(sweeps);
 }
 const DetectorStats &CenterPointDetector::lastStats() const noexcept { return impl_->stats_; }
 const std::vector<std::string> &CenterPointDetector::classNames() const noexcept { return class_names; }

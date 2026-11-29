@@ -10,9 +10,11 @@ measured state:
   * speed: min(--max-speed-mps, sqrt(lateral accel limit / curvature)), reachable with the comfort
     deceleration; a full stop before every kept stop line (MAP/landmarks/landmarks_reviewed.json,
     stop_line_estimated), held --stop-dwell-s once stopped, then released; a stop at the route end;
-    traffic lights (kept lights grouped by HD-map intersection, planner_core.load_signals): stop on red, on yellow
-    if --yellow-max-decel-mps2 is enough; there is no live colour input yet, so live they are 'unknown' and
-    --unknown-light go (default) ignores them (tested in tools/simulate_planner.py light_* scenarios);
+    traffic lights (planner_core.load_signals: per signalized intersection, the kept lights over the lane the route
+    uses): live colours per signal from /camera_lidar_bev/traffic_lights/mapped (tools/traffic_light_mapper.py, started
+    by tools/run_traffic_lights.sh); stop on red, on yellow if --yellow-max-decel-mps2 is enough; a colour counts after
+    2 alike readings in 0.5 s and is held 2 s; a signal not seen is ignored with --unknown-light go (default) or a stop
+    within 30 m with stop (tested in tools/simulate_planner.py light_* scenarios);
   * front vehicle: CenterPoint objects (/camera_lidar_bev/lidar_detections_3d), tracked (constant-velocity
     Kalman filter, kept through dropouts of up to 1 s, confirmed in consecutive frames), inside the lane corridor
     ahead; IDM car following with a standstill gap and a time gap, the lead speed from its track; moving objects
@@ -62,7 +64,8 @@ from std_msgs.msg import ColorRGBA, String
 from vision_msgs.msg import Detection3DArray
 from visualization_msgs.msg import Marker, MarkerArray
 
-from planner_core import PlannerConfig, RoutePlanner, load_signals, load_stops
+from planner_core import (PlannerConfig, RoutePlanner, load_fixtures, load_left_turns, load_signals, load_speed_zones, load_stops,
+                          zone_limit)
 from route_geometry import Route
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,7 +75,8 @@ CSV_FIELDS = [
     'vx_mps', 'vy_mps', 'ax_mps2', 'ay_mps2', 'yaw_rate_rad_s', 'imu_ax_mps2', 'imu_ay_mps2',
     'plan_mode', 'plan_start', 'plan_v_now_mps', 'plan_ax_now_mps2', 'plan_ay_now_mps2', 'plan_v_1s_mps', 'plan_v_3s_mps',
     'route_curvature_per_m', 'speed_limit_mps', 'stop_id', 'stop_distance_m', 'stop_state',
-    'lead_class', 'lead_gap_m', 'lead_speed_mps', 'desired_gap_m', 'plan_ms']
+    'lead_class', 'lead_gap_m', 'lead_speed_mps', 'desired_gap_m', 'plan_ms',
+    'light_id', 'light_distance_m', 'light_state', 'light_stop']
 
 
 def wrap(a):
@@ -129,7 +133,10 @@ def main():
     parser.add_argument('--max-accel-mps2', type=float, default=1.0)
     parser.add_argument('--comfort-decel-mps2', type=float, default=1.5)
     parser.add_argument('--max-decel-mps2', type=float, default=4.0, help='hardest planned braking')
-    parser.add_argument('--lateral-accel-mps2', type=float, default=1.5)
+    parser.add_argument('--lateral-accel-mps2', type=float, default=1.0, help='curve speed sqrt(a / curvature)')
+    parser.add_argument('--turn-speed-mps', type=float, default=2.0,
+                        help='at most this speed where the route bends tighter than --turn-radius-m (0: off)')
+    parser.add_argument('--turn-radius-m', type=float, default=30.0)
     parser.add_argument('--time-gap-s', type=float, default=1.8)
     parser.add_argument('--standstill-gap-m', type=float, default=4.0, help='bumper to bumper when stopped')
     parser.add_argument('--stop-margin-m', type=float, default=0.5, help='front bumper stops this far before the line')
@@ -145,7 +152,7 @@ def main():
                         help='first version: raw detections, no tracking or crossing checks')
     parser.add_argument('--conflict-horizon-s', type=float, default=4.0, help='predicted paths checked for entering the lane')
     parser.add_argument('--unknown-light', choices=('go', 'stop'), default='go',
-                        help='traffic light not seen: go (map only; live has no colour input yet) or stop within 30 m')
+                        help='a traffic light not seen recently: go (ignore it) or stop (treat as red within 30 m)')
     parser.add_argument('--yellow-max-decel-mps2', type=float, default=3.0, help='on yellow, stop if this braking is enough')
     parser.add_argument('--out', type=Path, help='default: data/drive_<UTC>')
     parser.add_argument('--no-bag', action='store_true')
@@ -158,6 +165,10 @@ def main():
     cfg = PlannerConfig.from_args(args)
     stops = load_stops(route, args.map, cfg)
     core = RoutePlanner(route, stops, cfg, load_signals(route, args.map, cfg))
+    core.left_turns = load_left_turns(route, args.map, cfg)  # wait for oncoming traffic before turning left across it
+    core.fixtures = load_fixtures(route, args.map, cfg)  # poles / posts the detector calls people: not obstacles
+    zones_file = args.map / 'speed_zones.json'  # your limits per stretch of road (tools/speed_zones.py); reloaded on change
+    zone_watch = {'mtime': None, 'next': 0.0}
     out = args.out or ROOT / 'data' / f"drive_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
     out.mkdir(parents=True, exist_ok=False)
     rows = (out / 'drive.csv').open('w', newline='')
@@ -183,7 +194,8 @@ def main():
     if not args.no_bag:
         topics = ['/camera_lidar_bev/localization/odometry', '/camera_lidar_bev/localization/status', '/imu', '/tf',
                   '/tf_static', '/camera_lidar_bev/lidar_detections_3d', '/camera_lidar_bev/planner/trajectory',
-                  '/camera_lidar_bev/planner/state', '/camera_lidar_bev/prediction/objects'] + (['/points'] if args.bag_points else [])
+                  '/camera_lidar_bev/planner/state', '/camera_lidar_bev/prediction/objects',
+                  '/camera_lidar_bev/traffic_lights/state', '/camera_lidar_bev/traffic_lights/mapped'] + (['/points'] if args.bag_points else [])
         bag = subprocess.Popen(['ros2', 'bag', 'record', '-s', 'mcap', '-o', str(out / 'bag')] + topics,
                                stdout=(out / 'bag_record.log').open('w'), stderr=subprocess.STDOUT, start_new_session=True)
 
@@ -229,7 +241,8 @@ def main():
                 c, q = d.bbox.center.position, d.bbox.center.orientation
                 p = rot_d @ np.array([c.x, c.y, c.z]) + pos_d
                 objects.append((p[0], p[1], p[2], max(d.bbox.size.x, d.bbox.size.y), min(d.bbox.size.x, d.bbox.size.y),
-                                d.results[0].hypothesis.class_id, d.results[0].hypothesis.score, yaw_of(q) + ego_yaw))
+                                d.results[0].hypothesis.class_id, d.results[0].hypothesis.score, yaw_of(q) + ego_yaw,
+                                d.bbox.size.z))
         lead = core.lead_vehicle(t_det, objects, s_ego, now=t, v_ego=v_ego)
         state['lead'] = core.lead_state
         return lead
@@ -289,9 +302,26 @@ def main():
         label.text = status_text
         marker_pub.publish(out_m)
 
+    def refresh_zones():
+        now = time.monotonic()
+        if now < zone_watch['next']:
+            return
+        zone_watch['next'] = now + 1.0
+        mtime = zones_file.stat().st_mtime if zones_file.exists() else None
+        if mtime == zone_watch['mtime']:
+            return
+        zone_watch['mtime'] = mtime
+        try:
+            core.zones = load_speed_zones(zones_file, route.length)
+            log.info(f'Speed zones: {len(core.zones)} from {zones_file}: ' +
+                     ', '.join(f'{a:.0f}-{b:.0f} m {v / 0.44704:.1f} mph' for a, b, v in core.zones))
+        except (ValueError, KeyError, TypeError) as error:  # keep the previous zones; a bad edit must not clear limits
+            log.error(f'Speed zones not reloaded ({error}); keeping the previous {len(core.zones)}')
+
     def on_odometry(m):
         if m.child_frame_id != 'os_sensor':
             return
+        refresh_zones()
         t0 = time.perf_counter()
         q, pp = m.pose.pose.orientation, m.pose.pose.position
         rot, pos = quat_matrix(q), np.array([pp.x, pp.y, pp.z])
@@ -332,13 +362,14 @@ def main():
             if args.continuity_mps > 0 and abs(v_prev - v_meas) <= args.continuity_mps:
                 v0, plan_start = v_prev, 'continued'
         core.update_stops(s_ego, v_meas, t)
-        core.update_signals(s_ego, v_meas, t)  # no colour input live yet: signals stay 'unknown'
+        core.update_signals(s_ego, v_meas, t)  # colours from on_lights; 'unknown' when none came recently
         lead = lead_vehicle(t, rot, pos, s_ego, v_meas)
+        core.update_left_turns(s_ego, t)
         p = core.plan(s_ego, lateral, v0, lead)
         state['last_plan'] = (t, p['t'], p['v'])
         stop_s, stop_kind, stop_id = p['stop']
         nearest_stop = core.nearest_stop(s_ego)
-        signal = min((sg for sg in core.signals if -1.0 < sg['stop_s'] - s_ego < 80), key=lambda sg: sg['stop_s'], default=None)
+        light = min((sg for sg in core.signals if -1.0 < sg['stop_s'] - s_ego < 80), key=lambda sg: sg['stop_s'], default=None)
         mode = p['reason']
         if nearest_stop is not None and nearest_stop['state'] == 'stopping':
             mode = 'stopped_at_stop_line'
@@ -348,10 +379,14 @@ def main():
                    plan_mode=mode, plan_start=plan_start, plan_v_now_mps=round(float(p['v'][1]), 3), plan_ax_now_mps2=round(float(p['ax'][0]), 3),
                    plan_ay_now_mps2=round(float(p['ay'][0]), 3), plan_v_1s_mps=round(float(p['v'][i1]), 3),
                    plan_v_3s_mps=round(float(p['v'][i3]), 3), route_curvature_per_m=round(float(p['kappa'][0]), 5),
-                   speed_limit_mps=args.max_speed_mps, plan_ms=round(plan_ms, 2))
+                   speed_limit_mps=round(float(min(args.max_speed_mps, zone_limit(core.zones, [s_ego])[0])), 3),
+                   plan_ms=round(plan_ms, 2))
         if nearest_stop is not None:
             row.update(stop_id=nearest_stop['id'], stop_distance_m=round(nearest_stop['stop_s'] - s_ego, 2),
                        stop_state=nearest_stop['state'])
+        if light is not None:
+            row.update(light_id=light['id'], light_distance_m=round(light['stop_s'] - s_ego, 2), light_state=light['state'],
+                       light_stop=int(bool(light['target'])))
         if lead is not None:
             gap, v_lead, cls = lead
             row.update(lead_class=cls, lead_gap_m=round(gap, 2), lead_speed_mps=round(v_lead, 2),
@@ -361,30 +396,56 @@ def main():
                        'y': [round(float(v), 2) for v in p['y']], 'v': [round(float(v), 3) for v in p['v']],
                        'ax': [round(float(v), 3) for v in p['ax']], 'ay': [round(float(v), 3) for v in p['ay']]}
         plans.write(json.dumps({'stamp': round(t, 3), 'mode': mode, 's': round(s_ego, 2), **plan_record}) + '\n')
+        zone_here = float(zone_limit(core.zones, [s_ego])[0])
         report.update(mode=mode, plan_start=plan_start, route_s=s_ego, route_length=route.length, lateral_error=lateral,
                       heading_error=heading_error, plan=plan_record, plan_ms=plan_ms, max_speed=args.max_speed_mps,
+                      zone_limit=None if not math.isfinite(zone_here) else zone_here,  # this stretch's speed zone (m/s)
+                      speed_limit=min(args.max_speed_mps, zone_here),  # cap and zone here, before curves / stops
                       stop=None if nearest_stop is None else {'id': nearest_stop['id'], 'distance': nearest_stop['stop_s'] - s_ego,
                                                                'state': nearest_stop['state']},
                       lead=None if lead is None else {'gap': lead[0], 'speed': lead[1], 'class': lead[2],
                                                       'desired_gap': args.standstill_gap_m + v_meas * args.time_gap_s},
-                      conflict=core.conflict)
+                      conflict=core.conflict, passing=[{k: (round(v, 2) if isinstance(v, float) else v) for k, v in e.items()}
+                                                       for e in core.edge_passes],
+                      light=None if light is None else {'id': light['id'], 'distance': light['stop_s'] - s_ego, 'state': light['state'],
+                                                        'stopping': bool(light['target']), 'lights': light['lights']},
+                      lights_age_s=None if state.get('lights_at') is None else round(t - state['lights_at'], 2))
         state_pub.publish(String(data=json.dumps(report)))
-        parts = [mode.replace('_', ' ').upper(), f"v {v_meas:.1f} -> {p['v'][i3]:.1f} m/s in 3 s"]
+        parts = [mode.replace('_', ' ').upper(), f"v {v_meas * 2.2369363:.1f} -> {p['v'][i3] * 2.2369363:.1f} mph in 3 s"]
         if nearest_stop is not None and nearest_stop['stop_s'] - s_ego < 60:
             parts.append(f"stop #{nearest_stop['id']} {nearest_stop['stop_s'] - s_ego:.0f} m ({nearest_stop['state']})")
-        if signal is not None:
-            parts.append(f"light #{signal['id']} {signal['stop_s'] - s_ego:.0f} m ({signal['state']}{', stopping' if signal['target'] else ''})")
+        if light is not None:
+            parts.append(f"signal {light['id']} {light['stop_s'] - s_ego:.0f} m: {light['state'].upper()}{', STOPPING' if light['target'] else ''}")
+        waiting = next((lt for lt in core.left_turns if lt['state'] == 'yield'), None)
+        if waiting is not None:
+            parts.append(f"left turn: wait, {waiting['reason']}")
         if core.conflict is not None:
             parts.append(f"yield: {core.conflict['class']} entering lane in {core.conflict['enters_in_s']:.1f} s")
         elif lead is not None:
-            parts.append(f'{lead[2]} {lead[0]:.0f} m @ {lead[1]:.1f} m/s')
+            parts.append(f'{lead[2]} {lead[0]:.0f} m @ {lead[1] * 2.2369363:.1f} mph')
+        near_pass = min((e for e in core.edge_passes if e['s'] > s_ego), key=lambda e: e['s'], default=None)
+        if near_pass is not None and near_pass['s'] - s_ego < 40:
+            parts.append(f"pass {near_pass['cls']} {near_pass['s'] - s_ego:.0f} m, {near_pass['clearance']:.1f} m clear "
+                         f"@ {near_pass['v'] * 2.2369363:.0f} mph")
         publish(m.header, p, pos, ' | '.join(parts), None if state['lead'] is None else state['lead']['p'])
 
+    def on_lights(m):  # live colour per signal from tools/traffic_light_mapper.py (image stamps, same host clock)
+        try:
+            d = json.loads(m.data)
+        except ValueError:
+            return
+        t = float(d['stamp'])
+        for sid, sg in d.get('signals', {}).items():
+            if sg.get('colour') in ('red', 'yellow', 'green'):  # 'unknown' is no reading
+                core.observe_light(int(sid), sg['colour'], t)
+        state['lights_at'] = t
+
+    node.create_subscription(String, '/camera_lidar_bev/traffic_lights/mapped', on_lights, 10)
     node.create_subscription(Odometry, '/camera_lidar_bev/localization/odometry', on_odometry, 10)
     node.create_subscription(Detection3DArray, '/camera_lidar_bev/lidar_detections_3d', on_detections, 10)
     node.create_subscription(Imu, '/imu', on_imu, qos_profile_sensor_data)
     log.info(f'Route {route.length:.0f} m, {len(stops)} stop lines {[s["id"] for s in stops]}, '
-             f'max {args.max_speed_mps:.2f} m/s; planning only (no vehicle commands); recording {out}')
+             f'max {args.max_speed_mps * 2.2369363:.1f} mph; planning only (no vehicle commands); recording {out}')
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:

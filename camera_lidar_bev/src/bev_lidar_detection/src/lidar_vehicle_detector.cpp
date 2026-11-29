@@ -186,6 +186,7 @@ class LidarVehicleDetector final : public rclcpp::Node {
     // Multi-sweep (CenterPoint only): merge this many recent scans using per-scan odometry poses.
     sweeps_=static_cast<int>(declare_parameter("sweeps",1));
     sweep_span_=declare_parameter("sweep_max_span_s",0.35);
+    gpu_sweep_merge_=declare_parameter("gpu_sweep_merge",true);  // merge sweeps and group pillars on the GPU
     pose_predict_max_=declare_parameter("pose_predict_max_s",0.25);
     odometry_topic_=declare_parameter("odometry_topic",std::string{"/camera_lidar_bev/mapping/odometry"});
     // Rotation of the predicted current pose from the Ouster gyro (bias estimated online).
@@ -523,8 +524,8 @@ class LidarVehicleDetector final : public rclcpp::Node {
       std::vector<Box3D> predicted;
       if (accumulator_ && pose) {
         accumulator_->add(points,end_ns,*pose);
-        accumulator_->build(merged_,ages_);
-        predicted=centerpoint_->infer(merged_,ages_);
+        if (gpu_sweep_merge_) {accumulator_->refs(refs_);predicted=centerpoint_->infer_sweeps(refs_);}
+        else {accumulator_->build(merged_,ages_);predicted=centerpoint_->infer(merged_,ages_);}
         last_sweeps_used_=accumulator_->sweeps();++multi_sweep_count_;
       } else {
         if (accumulator_) accumulator_->clear();  // a gap without pose breaks the sweep chain
@@ -607,7 +608,7 @@ class LidarVehicleDetector final : public rclcpp::Node {
     add("model_input_points",std::to_string(stats.accepted_points));add("detector_ms",std::to_string(stats.processing_ms));
     add("input_pillars",std::to_string(stats.input_pillars));add("accepted_pillars",std::to_string(stats.accepted_pillars));
     add("truncated_pillars",std::to_string(stats.truncated_pillars));add("truncated_points",std::to_string(stats.truncated_points));
-    add("sweeps_configured",std::to_string(sweeps_));add("sweeps_used",std::to_string(last_sweeps_used_));
+    add("sweeps_configured",std::to_string(sweeps_));add("gpu_sweep_merge",gpu_sweep_merge_ ? "true" : "false");add("sweeps_used",std::to_string(last_sweeps_used_));
     add("odometry_topic",sweeps_>1 ? odometry_topic_ : "not used");add("odometry_status",odometry_status_);
     add("odometry_lag_ms",std::to_string(last_pose_lag_ms_));add("multi_sweep_scans",std::to_string(multi_sweep_count_));
     add("current_pose_measured",std::to_string(measured_poses_));add("current_pose_predicted",std::to_string(predicted_poses_));
@@ -629,7 +630,7 @@ class LidarVehicleDetector final : public rclcpp::Node {
   std::unique_ptr<SweepAccumulator> accumulator_;
   std::deque<std::pair<std::int64_t,SensorPose>> poses_;
   Clock::time_point last_odom_receipt_{};
-  std::vector<PointXYZI> merged_;std::vector<float> ages_;
+  std::vector<PointXYZI> merged_;std::vector<float> ages_;std::vector<SweepRef> refs_;bool gpu_sweep_merge_{true};
   std::size_t last_sweeps_used_{1};std::uint64_t multi_sweep_count_{},single_fallbacks_{},measured_poses_{},predicted_poses_{};
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
   // Gyro-based rotation prediction.

@@ -2,7 +2,7 @@
 
 namespace bev_lidar_detection {
 namespace {
-constexpr int threads = 64;  // one per output channel
+constexpr int threads = 64;  // output channels (clear_kernel)
 constexpr int grid_x = 512;
 constexpr int canvas_plane = 512 * 512;
 constexpr float voxel = 0.2f, range_min_xy = -51.2f, z_center = -1.0f;  // z_min + voxel_z / 2
@@ -13,54 +13,72 @@ static_assert(t2 + 64 == centerpoint_pfn_weight_count, "PFN weight layout");
 
 // Exact DynamicPillarVFE: every point of the pillar, max-pooled twice. ReLU outputs are >= 0
 // and every pillar has at least one point, so zero-initialised maxima are exact.
+// One warp per pillar (no block barriers): lane c computes layer-1 channel c and layer-2 channels
+// c and c + 32; layer-1 outputs reach the other lanes by warp shuffles. W2 is kept transposed in
+// shared memory so the 32 lanes read consecutive words (no bank conflicts).
+constexpr int warps_per_block = 8;
+
 __global__ void vfe_kernel(const float4 *__restrict__ points, const float *__restrict__ ages,
                            const int *__restrict__ offsets, const int *__restrict__ flat, int pillars,
                            const float *__restrict__ weights, float *__restrict__ canvas) {
-  __shared__ float w[centerpoint_pfn_weight_count];
-  __shared__ float mean[3], h1[32], m1[32];
-  for (int i = threadIdx.x; i < centerpoint_pfn_weight_count; i += threads) w[i] = weights[i];
+  __shared__ float wa[32 * 11], sa[32], ta[32], w2t[64 * 64], sb[64], tb[64];
+  for (int i = threadIdx.x; i < 32 * 11; i += blockDim.x) wa[i] = weights[w1 + i];
+  for (int i = threadIdx.x; i < 64 * 64; i += blockDim.x) w2t[(i % 64) * 64 + i / 64] = weights[w2 + i];  // [k][o]
+  for (int i = threadIdx.x; i < 64; i += blockDim.x) {
+    sb[i] = weights[s2 + i];
+    tb[i] = weights[t2 + i];
+    if (i < 32) { sa[i] = weights[s1 + i]; ta[i] = weights[t1 + i]; }
+  }
   __syncthreads();
-  const int t = threadIdx.x;
-  for (int p = blockIdx.x; p < pillars; p += gridDim.x) {
+  constexpr unsigned all = 0xffffffffu;
+  const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
+  for (int p = blockIdx.x * warps_per_block + warp; p < pillars; p += gridDim.x * warps_per_block) {
     const int begin = offsets[p], end = offsets[p + 1], cell = flat[p];
     const float cx = (cell % grid_x) * voxel + voxel / 2 + range_min_xy;
     const float cy = (cell / grid_x) * voxel + voxel / 2 + range_min_xy;
-    if (t < 3) {
-      float sum = 0;
-      for (int i = begin; i < end; ++i) sum += t == 0 ? points[i].x : t == 1 ? points[i].y : points[i].z;
-      mean[t] = sum / static_cast<float>(end - begin);
+    float mx = 0, my = 0, mz = 0;
+    for (int i = begin + lane; i < end; i += 32) { mx += points[i].x; my += points[i].y; mz += points[i].z; }
+    for (int o = 16; o > 0; o >>= 1) {
+      mx += __shfl_xor_sync(all, mx, o);
+      my += __shfl_xor_sync(all, my, o);
+      mz += __shfl_xor_sync(all, mz, o);
     }
-    __syncthreads();
-    const auto layer1 = [&](int i) {
+    const float inv = 1.0f / static_cast<float>(end - begin);
+    mx *= inv; my *= inv; mz *= inv;
+    const auto layer1 = [&](int i) {  // this lane's layer-1 channel for point i
       const float4 q = points[i];
       const float age = ages ? ages[i] : 0.0f;  // sweep time lag (s); 0 for a single sweep
-      const float f[11] = {q.x, q.y, q.z, q.w, age, q.x - mean[0], q.y - mean[1], q.z - mean[2],
+      const float f[11] = {q.x, q.y, q.z, q.w, age, q.x - mx, q.y - my, q.z - mz,
                            q.x - cx, q.y - cy, q.z - z_center};
       float acc = 0;
 #pragma unroll
-      for (int k = 0; k < 11; ++k) acc += w[w1 + t * 11 + k] * f[k];
-      return fmaxf(acc * w[s1 + t] + w[t1 + t], 0.0f);
+      for (int k = 0; k < 11; ++k) acc += wa[lane * 11 + k] * f[k];
+      return fmaxf(acc * sa[lane] + ta[lane], 0.0f);
     };
-    if (t < 32) {
-      float m = 0;
-      for (int i = begin; i < end; ++i) m = fmaxf(m, layer1(i));
-      m1[t] = m;
-    }
-    __syncthreads();
-    float pillar_term = 0;  // W2[:, 32:64] . pillar max, identical for every point
+    float m1 = 0;
+    for (int i = begin; i < end; ++i) m1 = fmaxf(m1, layer1(i));
+    float pa = 0, pb = 0;  // W2[:, 32:64] . pillar max, identical for every point
 #pragma unroll 8
-    for (int k = 0; k < 32; ++k) pillar_term += w[w2 + t * 64 + 32 + k] * m1[k];
-    float m2 = 0;
+    for (int k = 0; k < 32; ++k) {
+      const float mk = __shfl_sync(all, m1, k);
+      pa += w2t[(32 + k) * 64 + lane] * mk;
+      pb += w2t[(32 + k) * 64 + lane + 32] * mk;
+    }
+    float ma = 0, mb = 0;
     for (int i = begin; i < end; ++i) {
-      if (t < 32) h1[t] = layer1(i);
-      __syncthreads();
-      float acc = pillar_term;
+      const float h = layer1(i);
+      float a = pa, b = pb;
 #pragma unroll 8
-      for (int k = 0; k < 32; ++k) acc += w[w2 + t * 64 + k] * h1[k];
-      m2 = fmaxf(m2, fmaxf(acc * w[s2 + t] + w[t2 + t], 0.0f));
-      __syncthreads();
+      for (int k = 0; k < 32; ++k) {
+        const float hk = __shfl_sync(all, h, k);
+        a += w2t[k * 64 + lane] * hk;
+        b += w2t[k * 64 + lane + 32] * hk;
+      }
+      ma = fmaxf(ma, fmaxf(a * sb[lane] + tb[lane], 0.0f));
+      mb = fmaxf(mb, fmaxf(b * sb[lane + 32] + tb[lane + 32], 0.0f));
     }
-    canvas[t * canvas_plane + cell] = m2;
+    canvas[lane * canvas_plane + cell] = ma;
+    canvas[(lane + 32) * canvas_plane + cell] = mb;
   }
 }
 
@@ -73,10 +91,9 @@ __global__ void clear_kernel(const int *__restrict__ flat, int pillars, float *_
 cudaError_t launch_centerpoint_vfe(const float4 *points, const float *ages, const int *offsets, const int *flat,
                                    int pillars, const float *weights, float *canvas, cudaStream_t stream) {
   if (pillars <= 0) return cudaSuccess;
-  int sms = 0;
-  cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, 0);
-  const int blocks = pillars < sms * 32 ? pillars : sms * 32;
-  vfe_kernel<<<blocks, threads, 0, stream>>>(points, ages, offsets, flat, pillars, weights, canvas);
+  const int needed = (pillars + warps_per_block - 1) / warps_per_block;
+  const int blocks = needed < 65535 ? needed : 65535;
+  vfe_kernel<<<blocks, 32 * warps_per_block, 0, stream>>>(points, ages, offsets, flat, pillars, weights, canvas);
   return cudaGetLastError();
 }
 

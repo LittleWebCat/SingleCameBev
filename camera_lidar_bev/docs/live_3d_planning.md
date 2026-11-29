@@ -36,8 +36,15 @@ bash /home/agxthor/SingleCameraBev/camera_lidar_bev/tools/run_bev_3d.sh
 | 7 | Measured-vs-planned charts | `tools/planner_plots.py` |
 | 8 | 3D BEV scene and RViz | `tools/bev_scene_markers.py`, `config/rviz/bev_planning_3d.rviz` |
 
-Options: `--no-plots`, `--lanes` (lane-following prediction), `--map`. Ctrl+C stops only what the script
-started; each part logs to `data/bev3d_<UTC>/`, and a part that exits prints its last log lines.
+Options: `--no-plots`, `--lanes` (route-following prediction instead of the HD map lanes), `--map`, and
+`--tracker`: also start the Pure Pursuit path tracker on the localization poses (`bev_path_tracking`,
+[`config/tracking/pure_pursuit.yaml`](../config/tracking/pure_pursuit.yaml), see [path tracking](path_tracking.md)). It
+publishes `/camera_lidar_bev/path_tracking/status` (`steering_rad` road-wheel angle, `target_speed_mps`), the input the
+DBW bridge reads (`bev_bridge/mila_run.py`, branch `bridge-actuation`); the tracker itself commands nothing. Checked
+on 2026-11-27 with a simulated drive: 16.8 Hz, accepted by the bridge's input checks while tracking and rejected as
+`localization_stale` once poses stopped. Its target speed only slows for curves and the route end: it does not
+include the planner's stops for cars ahead, stop lines or crossings (not wired to the bridge yet). Ctrl+C stops only
+what the script started; each part logs to `data/bev3d_<UTC>/`, and a part that exits prints its last log lines.
 
 **Start the LiDAR before localization.** `run_localization_compare.sh --start-sensors` starts the Ouster in
 **2048x10 (10 Hz)** when no driver is running; it reuses an existing driver, so starting
@@ -141,8 +148,13 @@ occlusion and lights facing cross traffic, so the rates are a lower bound. The n
 the measured state, over 8 s at 0.1 s:
 
 - **Path:** the saved route, starting at the car and blending onto the route over max(8 m, 2 s of travel).
-- **Speed:** min(cap, sqrt(lateral-acceleration limit / curvature)), reachable with comfortable braking.
-  The cap is the tracker's **4.4704 m/s (10 mph)** (`--max-speed-mps`); lateral limit 1.5 m/s^2.
+- **Speed:** min(cap, sqrt(lateral-acceleration limit / curvature)), reachable with comfortable braking. Curves at
+  1.0 m/s^2 sideways (`--lateral-accel-mps2`); in turns (route radius under 30 m, `--turn-radius-m`) the limit rises
+  to 1.5 m/s^2 at 15 m radius and tighter (`--turn-lateral-accel-mps2`), so the speed still falls as a turn
+  tightens: 8.4 mph at 9.4 m, 10 mph at 13 m, 12 mph at 29 m. Until 2026-11-29 every turn was a flat 2.0 m/s /
+  4.5 mph; you drove the same turns at 9-16 mph (1.5-1.8 m/s^2 median, `compare_drive_vs_plan.py`).
+  `--turn-speed-mps N` still caps every turn at N (0 = off, the default). The cap is the tracker's
+  **4.4704 m/s (10 mph)** (`--max-speed-mps`, or `run_bev_3d.sh --max-speed-mph`).
 - **Stop lines:** a full stop with the front bumper 0.5 m before each kept stop line, held 2 s, then released;
   re-armed when far behind it again. Driving through without stopping is logged as `passed`.
 - **Front vehicle:** CenterPoint objects are tracked (constant-velocity Kalman filter; a track counts after
@@ -164,6 +176,125 @@ the measured state, over 8 s at 0.1 s:
 The decisions (stop lines, front vehicle, yielding, speed plan) are in
 [`tools/planner_core.py`](../tools/planner_core.py) without ROS, so the simulation below runs the same code as
 the car. About 5 ms per plan on the Thor.
+
+### Smooth driving (2026-11-27)
+
+The plan used to aim at the allowed speed one 0.1 s step ahead and brake on a fixed 1.5 m/s^2 curve at the last moment:
+speed-measurement noise flipped the planned acceleration by more than 0.5 m/s^2 2,184 times on one simulated loop, and
+stops ended at full braking. Now ([`planner_core.py`](../tools/planner_core.py), `PlannerConfig`):
+
+- **Braking** for anything slower ahead (stop sign, red light, stopped or slower car, curve, turn, your zone) follows the
+  constant deceleration that just reaches the most demanding of them, and starts as soon as that needs 0.5 m/s^2
+  (`brake_start_decel_mps2`): early and gentle instead of late and firm. The last part of a stop is at most 0.8 m/s^2
+  (`final_decel_mps2`, kept above the start value). A stop sign from 10 mph: braking from 19 m, about 8 s; from
+  25 mph 43-73 m, 11-15 s. Until 2026-11-29 it was 0.3 / 0.5: 50-86 m and 15-21 s from 25 mph, against your 18-48 m
+  and 6-10 s.
+- **Acceleration changes** at most 1 m/s^3 (`jerk_mps3`), also across planning cycles. Braking that needs more than
+  comfort, or for a car ahead with under 4 s to collision, is never delayed.
+- **Curves**: the curve / turn speed holds until the rear of the car (4 m behind the LiDAR, `curve_back_m`) has left the
+  bend; then the speed builds back up within the jerk limit, towards the allowed speed over 1 s (`speed_lookahead_s`).
+- **Car ahead**: the following model's free-road term now uses the cap; against the stop-line speed it had asked
+  -15 m/s^2 at 0.2 m/s.
+
+Simulated (`tools/simulate_planner.py`, closed loop; `free_drive` is the whole loop without traffic), peak jerk / flips:
+
+| Case | Before | Now |
+| --- | --- | --- |
+| Free drive around the loop | 12.7 m/s^3 / 2,184 | 2.1 m/s^3 / 0 |
+| Red light | 7-10 m/s^3 / 246-392 | 1.7 (5.4 when the light is seen late) / 0-1 |
+| Slower car ahead | 11.8 m/s^3 / 46 | 2.2 m/s^3 / 0 |
+| Stop behind a stopped car | 2.8 m/s^3 / 0-1 | 0.6-1.3 m/s^3 / 0 |
+
+Safety unchanged at 10 mph: 0 avoidable collisions in 400 traffic episodes, 0 red-light runs in 200 light episodes
+(front bumper 0.5 m before the line), stops at both stop signs. At 20 mph 7 avoidable collisions (all cut-ins / pull-outs
+that end up beside the car, partly from a 1.4 s tracking gap of the cutting-in car), against 3 before. A first version
+that only added the jerk limit ran red lights (8-31 per scenario): late braking cannot be smoothed. See
+[planner_smooth_free_drive.png](../evaluation/planner_smooth_free_drive.png).
+
+### Compare your driving with the planner
+
+Drive a loop yourself with the planner in shadow mode (no `--dbw`; every plan starts from your speed). Give it a cap
+near your own speed, or the cap dominates the comparison:
+
+```bash
+bash tools/run_bev_3d.sh --max-speed-mph 25      # drive the loop, then Ctrl+C
+/usr/bin/python3 tools/compare_drive_vs_plan.py  # newest data/drive_<UTC>; or give the folder
+```
+
+[`tools/compare_drive_vs_plan.py`](../tools/compare_drive_vs_plan.py) writes `compare.png` and `compare.json` into the
+drive folder: your speed against the planner's target 1 s ahead and against the speed the current planner settings
+allow there (cap, curves, turns, your zones), the difference along the route, accelerations, and per stop sign
+(where each started braking, peak braking, where you stopped), per turn (your speed in / through vs what the planner
+allows), following gap and comfort. In shadow mode the planner's braking numbers mean "if it took over from your speed
+here", so a stop approached faster than it would shows hard planned braking.
+
+### Roadside clutter: not stopping for what you drive past (2026-11-29)
+
+On three loops the planner wanted to stop at route 420-440 and 660-740 m for 'people', 'bicycles', 'barriers' and
+'cones' you drove through at 10-15 mph. Two kinds, found in the recorded detections:
+
+- **Floating boxes** in the lane (tree canopy over the road): box bottom about 0.65 m above the road, where people
+  and cars stand at 0. Small objects (person, bicycle, motorcycle, cone, barrier) whose box bottom is more than
+  0.5 m up (`float_max_m`, road = LiDAR - 1.9 m `lidar_height_m`) are not obstacles.
+- **Still objects at the road edge**, 1.7-2.0 m right of the route, mostly called 'person': mapped poles / posts, and
+  bins or signs placed after the map was made. A still small object whose inner edge is at least 0.3 m beyond the
+  car's side (`edge_margin_m`) and that has not moved towards the path in the last 1 s is
+  - ignored when it is on fixed structure of the prior map (points 0.3-2.0 m above the road) or on a learned
+    clutter spot (below);
+  - otherwise, for a bicycle, cone or barrier, passed at 2.5 m/s + 8 x (clearance - 0.3 m) (8.7 mph at 0.47 m,
+    16 mph at 0.9 m; mode `pass_by`, shown as "pass bicycle 12 m, 0.5 m clear @ 9 mph");
+  - a **person** is still stopped for (`edge_pass_person_mps` 0): passing one even at 4.5 mph, a simulated person
+    stepping out hit the car in 20 of 200 passes at 10 mph, against 2 when stopping (`edge_ped_steps_out`).
+  Anything nearer the path, or moving towards it, is an obstacle as before.
+
+Learn the clutter you pass from your drives (a spot: a still small object beside the path on >= 2 drives that you
+drove past at >= 6 mph), then check the printed spots:
+
+```bash
+source /opt/ros/jazzy/setup.bash && source install/setup.bash
+/usr/bin/python3 tools/learn_roadside_clutter.py     # newest 5 drives, or give data/drive_<UTC> folders
+```
+
+It writes `MAP/roadside_clutter.json`, read by the live planner at start. From the 2026-11-28/29 loops: route
+684.5 m (1.7 m right), 697.5, 716.0 and 732.4 m (1.9 m right), all 'person'. On those loops the frames where the
+planner wanted to stop for something you drove past went from 169 / 105 / 146 to 83 / 23 / 50 (the rest: a barrier
+box 0.2 m beyond the car's side, kept a stop, and objects seen on one loop only). Detections have no box height in
+the simulator, so the floating test only acts on the car and on recorded drives.
+
+### Left turns across oncoming traffic
+
+The route turns left across oncoming lanes at intersections 0 (stop sign #0), 2 and 3 (traffic lights); at 1 and 4 it
+goes straight and oncoming traffic passes in its own lane. `planner_core.load_left_turns` finds these from the HD map
+(oncoming lanes whose chain crosses the route inside the intersection, extended straight back to 80 m where the map's
+lane links stop) and puts a waiting point 2 m before the first crossing. While approaching, a tracked vehicle on one of
+those lanes that will reach its crossing within the gap, is stopped within 12 m of it, or is in it (until its rear is
+7 m past) makes the plan wait there (mode `yield_left_turn`, status `left turn: wait, oncoming car 38 m from the
+crossing, 6.7 s`). The gap is at least 5 s (`left_turn_gap_s`), or the time this car needs to clear the far crossing at
+turn speed (+1.5 s from a standstill) + 2 s. The lanes must stay clear 1 s before it turns. This holds on green and on
+yellow; once the front is past the waiting point it completes the turn (never stops in the oncoming lane).
+
+Simulated (`--scenarios intersection_oncoming intersection_oncoming_yellow`, 60 each): an oncoming car on its HD-map lane
+that does not yield, timed to meet the ego. Green: 0 collisions in 34 crossing episodes (2 before the rule, which waited
+in only 4), it waited in 29, closest post-encroachment time 3.2 s (0.4 s before); 26 passing episodes, 0 collisions.
+Yellow (the light turns yellow 1-4 s before the ego reaches it, the oncoming car keeps coming): 0 collisions, the car
+went first in all 60, closest 4.4 s. Other scenarios unchanged. Watch it: `bash tools/run_sim_live.sh --scenarios
+intersection_oncoming_yellow intersection_oncoming`.
+
+### Your own speed limits per stretch of road
+
+```bash
+/usr/bin/python3 tools/speed_zones.py      # then open http://127.0.0.1:8091/
+```
+
+[`tools/speed_zones.py`](../tools/speed_zones.py) shows the route on the top-down LiDAR map and as a speed profile
+(grey: the automatic limit from cap, curves and turns; colour: with your zones), with the stop signs and signals.
+Click two points on the route or the profile, or type the distances, enter the maximum speed in mph, Add, Save. It
+writes `MAP/speed_zones.json` (`from_m` / `to_m`: metres along the route, `max_mph`). The planner loads it at start
+and reloads it within a second of every save, also while driving (a file it cannot read keeps the previous zones and
+logs an error). Zones only lower the speed: the plan takes the lowest of cap, curve, turn and zone, slows before a
+zone with the comfort deceleration, and shows mode `zone` when a zone is what holds it back; the DBW bridge follows
+the plan. Overlapping zones: the lower limit wins. `--list` prints the saved zones; `drive.csv` `speed_limit_mps`
+records the limit in force at the car.
 
 ### Traffic simulation (safety test)
 
