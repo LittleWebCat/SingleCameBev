@@ -230,8 +230,10 @@ class ResponseMonitor:
     """
     def __init__(self, max_speed_mph, overspeed_margin_mph=2., telemetry_timeout=1.,
                  no_motion_grace=3., steer_tol_deg=60., steer_grace=2.,
-                 motion_cmd_mph=1., motion_meas_mph=.5):
-        for value in (overspeed_margin_mph, telemetry_timeout, no_motion_grace, steer_tol_deg, steer_grace):
+                 motion_cmd_mph=1., motion_meas_mph=.5,
+                 feedback_tol_mph=3., feedback_grace=1.5):
+        for value in (overspeed_margin_mph, telemetry_timeout, no_motion_grace, steer_tol_deg,
+                      steer_grace, feedback_tol_mph, feedback_grace):
             if number(value) <= 0:
                 raise ValueError('response monitor thresholds must be positive')
         if number(max_speed_mph) < 0:
@@ -240,14 +242,17 @@ class ResponseMonitor:
         self.telemetry_timeout, self.no_motion_grace = telemetry_timeout, no_motion_grace
         self.steer_tol_deg, self.steer_grace = steer_tol_deg, steer_grace
         self.motion_cmd_mph, self.motion_meas_mph = motion_cmd_mph, motion_meas_mph
+        self.feedback_tol_mph, self.feedback_grace = feedback_tol_mph, feedback_grace
         self.seen = False
         self.no_motion_since = None
         self.steer_bad_since = None
+        self.feedback_bad_since = None
 
     def reset(self):
-        self.no_motion_since = self.steer_bad_since = None
+        self.no_motion_since = self.steer_bad_since = self.feedback_bad_since = None
 
-    def update(self, now, telem_age, meas_mph, meas_deg, cmd_speed_mph, cmd_steer_deg, armed_since):
+    def update(self, now, telem_age, meas_mph, meas_deg, cmd_speed_mph, cmd_steer_deg, armed_since,
+               planner_mph=None):
         """`armed_since` is the monotonic time of the first command, or None if we have not commanded
         yet (nothing is armed before that). Returns a trip name, or None."""
         if armed_since is None:
@@ -267,6 +272,19 @@ class ResponseMonitor:
                 return 'speed_hold_not_responding'
         else:
             self.no_motion_since = None
+        # Pedal mode closes the speed loop on the PLANNER's speed estimate, so a wrong estimate
+        # means an open-loop pedal pushing against nothing. The board's own measured speed is an
+        # independent witness; passed only in pedal mode, where it is the safety basis.
+        if planner_mph is not None and meas_mph is not None:
+            if abs(planner_mph-meas_mph) > self.feedback_tol_mph:
+                if self.feedback_bad_since is None:
+                    self.feedback_bad_since = now
+                elif now-self.feedback_bad_since > self.feedback_grace:
+                    return 'speed_feedback_disagreement'
+            else:
+                self.feedback_bad_since = None
+        else:
+            self.feedback_bad_since = None
         if meas_deg is not None and abs(meas_deg-cmd_steer_deg) > self.steer_tol_deg:
             if self.steer_bad_since is None:
                 self.steer_bad_since = now

@@ -194,7 +194,15 @@ class ConfigurationTests(unittest.TestCase):
             with patch('bev_dbw_bridge.DBW') as constructor:
                 args=parse_args(['--actuate','--hardware-config',str(path)])
                 self.assertFalse(args.dry_run);constructor.assert_not_called()
-            self.rejects(['--actuate','--hardware-config',str(path),'--lon-mode','pedal'])
+            # Pedal mode is allowed on hardware now that the 0x741 measured speed cross-checks
+            # the planner estimate the PI closes on -- but ONLY with those checks enabled, since
+            # they are its safety basis. Without them an open-loop pedal fails open.
+            with patch('bev_dbw_bridge.DBW') as constructor:
+                args=parse_args(['--actuate','--hardware-config',str(path),'--lon-mode','pedal'])
+                self.assertEqual(args.lon_mode,'pedal')
+                constructor.assert_not_called()
+            self.rejects(['--actuate','--hardware-config',str(path),'--lon-mode','pedal',
+                          '--no-response-checks'])
             for key in [key for key in hardware if key.endswith('_verified')]:
                 with self.subTest(key=key):
                     path.write_text(json.dumps({**hardware,key:False}))

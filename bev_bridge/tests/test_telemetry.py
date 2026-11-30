@@ -366,3 +366,40 @@ class AdvisoryFieldParsing(unittest.TestCase):
             self.assertTrue(ok, 'advisory fields must never gate acceptance')
         ok, target = self.accept(self.message(lateral_error_m=None))
         self.assertIsNone(target.lateral_error_m)
+
+
+class PedalModeCrossCheck(unittest.TestCase):
+    """Pedal mode closes the speed loop on the planner's estimate, so the board's own measured
+    speed is the independent witness that keeps it from failing open."""
+    def monitor(self, **kw):
+        from bridge_core import ResponseMonitor
+        kw.setdefault('max_speed_mph', 10.)
+        return ResponseMonitor(**kw)
+
+    def test_agreeing_feedback_never_trips(self):
+        m = self.monitor(feedback_grace=1.)
+        for t in (100., 101., 102., 103.):
+            self.assertIsNone(m.update(t, .05, 5.0, 0., 5., 0., 99., planner_mph=5.4))
+
+    def test_disagreement_trips_after_the_grace(self):
+        # Planner thinks it is crawling, the wheels say otherwise: the PI would keep pushing.
+        m = self.monitor(feedback_tol_mph=3., feedback_grace=1.5)
+        self.assertIsNone(m.update(100., .05, 9.0, 0., 5., 0., 99., planner_mph=1.0))
+        self.assertEqual(m.update(102., .05, 9.0, 0., 5., 0., 99., planner_mph=1.0),
+                         'speed_feedback_disagreement')
+
+    def test_brief_disagreement_clears(self):
+        m = self.monitor(feedback_tol_mph=3., feedback_grace=1.5)
+        m.update(100., .05, 9.0, 0., 5., 0., 99., planner_mph=1.0)
+        m.update(100.5, .05, 5.2, 0., 5., 0., 99., planner_mph=5.0)   # agrees again
+        self.assertIsNone(m.update(103., .05, 9.0, 0., 5., 0., 99., planner_mph=1.0))
+
+    def test_not_armed_in_speed_hold(self):
+        # planner_mph is passed only in pedal mode; speed-hold must be unaffected.
+        m = self.monitor(feedback_grace=1.)
+        for t in (100., 102., 104.):
+            self.assertIsNone(m.update(t, .05, 9.0, 0., 5., 0., 99.))
+
+    def test_overspeed_still_wins(self):
+        m = self.monitor(max_speed_mph=6., feedback_grace=.1)
+        self.assertEqual(m.update(100., .05, 20.0, 0., 5., 0., 99., planner_mph=1.0), 'overspeed')

@@ -80,6 +80,36 @@ abort. `--no-start-gate` disables both.
 **Bumpless start.** The first command after engage now slews from the **measured** wheel angle read
 off `0x741`, not from an assumed zero, so re-engaging with the wheel already turned does not step.
 
+## Pedal mode
+
+`--lon-mode pedal` now runs on hardware. It exists because speed-hold depends on CAN `0x284`:
+`dbw_esp_full` rests the pedals silently whenever wheel speed is more than 300 ms old, which looks
+exactly like "engaged, steering fine, car will not move". Pedal mode never reads `0x284` for
+control.
+
+```bash
+python3 bev_bridge/bev_dbw_bridge.py --actuate \
+  --hardware-config bev_bridge/hardware.json --lon-mode pedal
+```
+
+**It requires the pedal-only firmware.** `dbw_esp_full` ignores mode 1 unless the host sets
+`FLAG_PEDAL`; the MiLa `dbw_esp_full_pedal` build refuses mode 0 outright and prints
+`lon=REFUSED(mode0: send FLAG_PEDAL)`. Flash the board and switch the host together.
+
+**The trade, stated plainly.** Speed-hold fails *closed* — stale wheel speed rests the pedals.
+Pedal mode fails *open* — `PedalPI` closes on the planner's `estimated_speed_mps`, so a wrong
+estimate means an open-loop pedal pushing against nothing. That is why it was originally refused
+on hardware.
+
+What makes it safe now is that there are two independent speed sources. The board reports its own
+measured speed on `0x741`, and `speed_feedback_disagreement` latches a stop when the planner's
+estimate and the measured speed differ by more than `--feedback-tol-mph` (3 mph) for
+`--feedback-grace` (1.5 s). Those checks are the safety basis, so pedal mode is **refused** when
+combined with `--no-response-checks`.
+
+`speed_hold_not_responding` still applies in pedal mode: the no-motion check uses the planner's
+*target* speed, not the mode-0 field, so "asking for 6 mph and not moving" still trips either way.
+
 ## Test it without a car
 
 Both run on a laptop — no ROS, no Jetson, no ESP:

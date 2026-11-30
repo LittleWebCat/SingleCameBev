@@ -127,6 +127,7 @@ fixing it. The causes to expect:
 | `telemetry_lost` | board or adapter stopped echoing `0x741` |
 | `steering_not_tracking` | measured wheel far from commanded for 2 s |
 | `planner_saturated` | the planner has been asking for full lock for 1.5 s — it has lost the path |
+| `speed_feedback_disagreement` | pedal mode only: the planner's speed estimate and the board's measured speed differ by >3 mph |
 
 Afterwards the per-tick telemetry is in the bridge's session directory, `events.jsonl` — that is the
 record that settles the October speed question.

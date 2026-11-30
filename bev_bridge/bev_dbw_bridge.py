@@ -69,6 +69,10 @@ def parse_args(argv=None):
     parser.add_argument('--max-engage-cte-m',type=float,default=1.5,help='cross-track allowed at engage')
     parser.add_argument('--max-engage-heading-rad',type=float,default=.35,help='heading error allowed at engage')
     parser.add_argument('--sat-grace',type=float,default=1.5,help='s of planner saturation before tripping')
+    # Pedal mode closes the speed loop here, on the planner's estimate. These bound how far that
+    # estimate may drift from the board's own measured speed before we stop.
+    parser.add_argument('--feedback-tol-mph',type=float,default=3.,help='planner vs measured speed gap allowed')
+    parser.add_argument('--feedback-grace',type=float,default=1.5,help='s of that gap before tripping')
     args=parser.parse_args(argv)
     try:
         for key in ('wheelbase','rate','cmd_timeout','engage_timeout','source_timeout','max_road_angle','max_road_rate'):
@@ -83,7 +87,8 @@ def parse_args(argv=None):
         if args.max_road_angle>math.pi/2:raise ValueError('invalid road-wheel angle bound')
         for key in ('telemetry_timeout','overspeed_margin_mph','no_motion_grace','steer_tol_deg','steer_grace'):
             if number(getattr(args,key))<=0:raise ValueError(key+' must be positive')
-        for key in ('max_engage_steer_deg','max_engage_cte_m','max_engage_heading_rad','sat_grace'):
+        for key in ('max_engage_steer_deg','max_engage_cte_m','max_engage_heading_rad','sat_grace',
+                    'feedback_tol_mph','feedback_grace'):
             if number(getattr(args,key))<=0:raise ValueError(key+' must be positive')
         if args.max_engage_steer_deg>640:raise ValueError('engage steering limit must not exceed 640 degrees')
         if args.telemetry_timeout>2:raise ValueError('telemetry timeout must not exceed 2 seconds')
@@ -128,7 +133,12 @@ def parse_args(argv=None):
                 raise ValueError('hardware device must be an explicit /dev/serial/by-id path')
             if args.device is not None and args.device!=device:raise ValueError('--device differs from verified configuration')
             args.device=device
-            if args.lon_mode!='speed_hold':raise ValueError('hardware pedal mode requires a separate feedback interface; dry-run only')
+            # Pedal mode on hardware is allowed now that there IS a feedback interface: the board's
+            # 0x741 measured speed cross-checks the planner estimate the PI closes on. Those checks
+            # are the safety basis for it, so pedal mode may not run with them disabled.
+            if args.lon_mode=='pedal' and args.no_response_checks:
+                raise ValueError('hardware pedal mode needs the 0x741 response checks as its speed '
+                                 'cross-check; drop --no-response-checks or use speed_hold')
             args.hardware=hardware
     except (ValueError,TypeError,OSError) as error:
         parser.error(str(error))
@@ -157,7 +167,9 @@ class BevDbwBridge(Node):
         # bound instead -- it must stay armed whether or not an operator cap is set.
         self.speed_ref=args.max_speed_mph if args.max_speed_mph is not None else WIRE_MAX_MPH
         self.monitor=ResponseMonitor(self.speed_ref,args.overspeed_margin_mph,args.telemetry_timeout,
-                                     args.no_motion_grace,args.steer_tol_deg,args.steer_grace)
+                                     args.no_motion_grace,args.steer_tol_deg,args.steer_grace,
+                                     feedback_tol_mph=args.feedback_tol_mph,
+                                     feedback_grace=args.feedback_grace)
         self.start=None if args.no_start_gate else StartGate(
             args.max_engage_steer_deg,args.max_engage_cte_m,args.max_engage_heading_rad,args.sat_grace)
         self.start_block=None
@@ -295,8 +307,12 @@ class BevDbwBridge(Node):
         if self.monitor is None or self.dbw is None:return
         if self.a.dry_run or self.a.no_response_checks:return
         if not self.sent_any or self.stop_latched or self.transport_fault:return
+        planner_mph=None
+        if self.a.lon_mode=='pedal' and self.gate.target is not None:
+            planner_mph=self.gate.target.feedback_mps*MPS_TO_MPH
         trip=self.monitor.update(now,self.dbw.meas_age(now),self.dbw.meas_mph,self.dbw.meas_deg,
-                                 self.last_cmd_speed,self.last_sent_steer,self.first_cmd_mono)
+                                 self.last_cmd_speed,self.last_sent_steer,self.first_cmd_mono,
+                                 planner_mph)
         if trip:self.latch_stop(trip)
 
     def check_planner(self,now):
@@ -372,7 +388,7 @@ class BevDbwBridge(Node):
                         state=state,stop_latched=self.stop_latched,stop_reason=self.stop_reason,
                         transport_fault=self.transport_fault,
                         speed_cap_mph=self.a.max_speed_mph,speed_trip_ref_mph=self.speed_ref,
-                        start_gate_block=self.start_block,
+                        start_gate_block=self.start_block,lon_mode=self.a.lon_mode,
                         safety_mode=self.hardware.get('safety_mode','verified_configuration' if self.a.actuate else 'dry_run'),
                         firmware_verified=self.hardware.get('protocol_verified') is True and self.hardware.get('timeout_braking_verified') is True,
                         release_required=self.gate.release_required,source_stamp_ns=self.gate.last_stamp_ns,
