@@ -7,8 +7,9 @@ through tools/tlnet_trt.py (GPU pre-processing, the FP16 engine on a lowest-prio
 1-2 ms). Lights are followed frame to frame (box overlap): a light is 'stable' once seen in 2 of its last 3 frames,
 and its colour is the majority of its last 5 detections (one misread frame does not flip it). Classes: red, yellow,
 green (a vehicle signal facing the car with that lamp lit) and other (back / side, pedestrian, unlit). Yellow is not
-validated yet (see models/tlnet/tlnet_n_all3_README.md). --engine models/tlnet/tlnet_n_full_fp16.engine runs the
-earlier model (it missed most red lights on overcast days).
+validated yet (see models/tlnet/tlnet_n_all3y_README.md: one yellow-arrow label fixed, still few yellow examples).
+--engine models/tlnet/tlnet_n_all3_fp16.engine or tlnet_n_full_fp16.engine runs an earlier model (full missed most red
+lights on overcast days).
 
 Publishes:
   /camera_lidar_bev/traffic_lights/detections  vision_msgs/Detection2DArray, every detection of the frame (image stamp)
@@ -155,60 +156,65 @@ def main():
             if time.monotonic() - last < 0.7 * min_dt:  # slack: camera frames arrive with jitter around 1/fps
                 continue
             last = time.monotonic()
-            t0 = time.perf_counter()
-            img = to_bgr(msg)
-            t1 = time.perf_counter()
-            dets = det(img)
-            t2 = time.perf_counter()
-            tracked = lights.update(dets)
-            out = Detection2DArray()
-            out.header = msg.header
-            for x0, y0, x1, y1, c, s in dets:
-                d = Detection2D()
-                d.header = msg.header
-                d.bbox.center.position.x, d.bbox.center.position.y = (x0 + x1) / 2, (y0 + y1) / 2
-                d.bbox.size_x, d.bbox.size_y = x1 - x0, y1 - y0
-                h = ObjectHypothesisWithPose()
-                h.hypothesis.class_id, h.hypothesis.score = c, s
-                d.results.append(h)
-                out.detections.append(d)
-            det_pub.publish(out)
-            stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
-            now = node.get_clock().now().nanoseconds * 1e-9
-            latency = (now - stamp) * 1000
-            main_light = max((L for L in tracked if L['stable'] and L['colour'] != 'other'),
-                             key=lambda L: L['box'][3] - L['box'][1], default=None)
-            state_pub.publish(String(data=json.dumps({
-                'stamp': round(stamp, 3), 'lights': tracked, 'main': None if main_light is None else
-                {'id': main_light['id'], 'colour': main_light['colour'], 'score': main_light['score']},
-                'infer_ms': round((t2 - t1) * 1000, 2), 'latency_ms': round(latency, 1)})))
-            stats['processed'] += 1
-            stats['infer'].append((t2 - t1) * 1000)
-            stats['total'].append((time.perf_counter() - t0) * 1000)
-            stats['latency'].append(latency)
-            if (args.annotate_hz > 0 or args.show) and now - stats['last_annot'] >= 1.0 / max(args.annotate_hz, 1e-3):
-                stats['last_annot'] = now
-                view = annotate(img, tracked, stats['line'])
-                if args.annotate_hz > 0:
-                    im = Image()
-                    im.header, im.height, im.width, im.encoding = msg.header, view.shape[0], view.shape[1], 'bgr8'
-                    im.step, im.data = view.shape[1] * 3, view.tobytes()
-                    img_pub.publish(im)
-                if args.show:
-                    cv2.imshow('traffic lights (TLNet)', view)
-                    if cv2.waitKey(1) in (27, ord('q')):
-                        stop.set()
-            dt = time.monotonic() - stats['t_log']
-            if dt >= 5.0:
-                inf, lat, tot = (np.array(stats[k]) for k in ('infer', 'latency', 'total'))
-                rx = (latest['received'] - stats['received_at_log']) / dt
-                px = (stats['processed'] - stats['processed_at_log']) / dt
-                colours = Counter(L['colour'] for L in tracked if L['stable'])
-                stats['line'] = (f"in {rx:.1f} Hz  out {px:.1f} Hz  TLNet {np.median(inf):.1f} ms  "
-                                 f"image->result {np.median(lat):.0f} ms  lights {dict(colours) or '-'}")
-                log.info(f'{stats["line"]} | per frame {np.median(tot):.1f} ms (p95 {np.percentile(tot, 95):.1f}), '
-                         f'TLNet p95 {np.percentile(inf, 95):.1f} ms, latency p95 {np.percentile(lat, 95):.0f} ms')
-                stats['t_log'], stats['received_at_log'], stats['processed_at_log'] = time.monotonic(), latest['received'], stats['processed']
+            try:
+                t0 = time.perf_counter()
+                img = to_bgr(msg)
+                t1 = time.perf_counter()
+                dets = det(img)
+                t2 = time.perf_counter()
+                tracked = lights.update(dets)
+                out = Detection2DArray()
+                out.header = msg.header
+                for x0, y0, x1, y1, c, s in dets:
+                    d = Detection2D()
+                    d.header = msg.header
+                    d.bbox.center.position.x, d.bbox.center.position.y = (x0 + x1) / 2, (y0 + y1) / 2
+                    d.bbox.size_x, d.bbox.size_y = x1 - x0, y1 - y0
+                    h = ObjectHypothesisWithPose()
+                    h.hypothesis.class_id, h.hypothesis.score = c, s
+                    d.results.append(h)
+                    out.detections.append(d)
+                det_pub.publish(out)
+                stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+                now = node.get_clock().now().nanoseconds * 1e-9
+                latency = (now - stamp) * 1000
+                main_light = max((L for L in tracked if L['stable'] and L['colour'] != 'other'),
+                                 key=lambda L: L['box'][3] - L['box'][1], default=None)
+                state_pub.publish(String(data=json.dumps({
+                    'stamp': round(stamp, 3), 'lights': tracked, 'main': None if main_light is None else
+                    {'id': main_light['id'], 'colour': main_light['colour'], 'score': main_light['score']},
+                    'infer_ms': round((t2 - t1) * 1000, 2), 'latency_ms': round(latency, 1)})))
+                stats['processed'] += 1
+                stats['infer'].append((t2 - t1) * 1000)
+                stats['total'].append((time.perf_counter() - t0) * 1000)
+                stats['latency'].append(latency)
+                if (args.annotate_hz > 0 or args.show) and now - stats['last_annot'] >= 1.0 / max(args.annotate_hz, 1e-3):
+                    stats['last_annot'] = now
+                    view = annotate(img, tracked, stats['line'])
+                    if args.annotate_hz > 0:
+                        im = Image()
+                        im.header, im.height, im.width, im.encoding = msg.header, view.shape[0], view.shape[1], 'bgr8'
+                        im.step, im.data = view.shape[1] * 3, view.tobytes()
+                        img_pub.publish(im)
+                    if args.show:
+                        cv2.imshow('traffic lights (TLNet)', view)
+                        if cv2.waitKey(1) in (27, ord('q')):
+                            stop.set()
+                dt = time.monotonic() - stats['t_log']
+                if dt >= 5.0:
+                    inf, lat, tot = (np.array(stats[k]) for k in ('infer', 'latency', 'total'))
+                    rx = (latest['received'] - stats['received_at_log']) / dt
+                    px = (stats['processed'] - stats['processed_at_log']) / dt
+                    colours = Counter(L['colour'] for L in tracked if L['stable'])
+                    stats['line'] = (f"in {rx:.1f} Hz  out {px:.1f} Hz  TLNet {np.median(inf):.1f} ms  "
+                                     f"image->result {np.median(lat):.0f} ms  lights {dict(colours) or '-'}")
+                    log.info(f'{stats["line"]} | per frame {np.median(tot):.1f} ms (p95 {np.percentile(tot, 95):.1f}), '
+                             f'TLNet p95 {np.percentile(inf, 95):.1f} ms, latency p95 {np.percentile(lat, 95):.0f} ms')
+                    stats['t_log'], stats['received_at_log'], stats['processed_at_log'] = time.monotonic(), latest['received'], stats['processed']
+            except Exception:  # noqa: BLE001
+                if stop.is_set() or not rclpy.ok():  # Ctrl+C shuts ROS down before stop is set: leave quietly
+                    return
+                raise
 
     thread = threading.Thread(target=worker, daemon=True)
     thread.start()

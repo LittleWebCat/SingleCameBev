@@ -54,6 +54,8 @@ def main():
     parser.add_argument('--light-perfect', action='store_true')
     parser.add_argument('--latency-s', type=float, default=0.1)
     parser.add_argument('--miss', type=float, default=0.1)
+    parser.add_argument('--dataset', type=Path, help="scenario 'replay': recorded detections (export_prediction_dataset.py)")
+    parser.add_argument('--replay-from-s', type=float, help="scenario 'replay': start this many seconds into the recording")
     for f in PlannerConfig.__dataclass_fields__.values():
         if f.type is bool:
             parser.add_argument('--' + f.name.replace('_', '-'), type=lambda v: v.lower() in ('1', 'true', 'yes'), default=f.default)
@@ -219,8 +221,9 @@ def main():
         while rclpy.ok() and (args.episodes == 0 or k < args.episodes):
             name = names[k % len(names)]
             seed = args.seed * 100000 + k
-            opts = {'map': str(args.map), 'cfg': cfg.__dict__, 'duration_s': args.duration_s, 'trace': None, 'dataset': '',
+            opts = {'map': str(args.map), 'cfg': cfg.__dict__, 'duration_s': args.duration_s, 'trace': None, 'dataset': str(args.dataset or ''),
                     'light_perfect': args.light_perfect, 'on_step': publish,
+                    'replay_from_s': args.replay_from_s,
                     'perception': {'latency_s': args.latency_s, 'pos_std': 0.15, 'miss': args.miss, 'burst': 0.02, 'ghosts': 0.0}}
             log.info(f'episode {k + 1}: {name} seed {seed} (max {cfg.max_speed_mps * 2.2369363:.1f} mph, unknown light: {cfg.unknown_light})')
             clock['wall0'] = None

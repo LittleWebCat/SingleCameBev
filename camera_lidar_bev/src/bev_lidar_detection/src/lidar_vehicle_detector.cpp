@@ -182,6 +182,10 @@ class LidarVehicleDetector final : public rclcpp::Node {
     stale_=declare_parameter("stale_after_s",0.5);
     min_forward_=declare_parameter("min_forward_m",0.0);
     max_forward_=declare_parameter("max_forward_m",60.0);
+    // CenterPoint: the +-51.2 m window moved this far ahead (see CenterPointConfig::forward_shift).
+    forward_shift_=declare_parameter("forward_shift_m",0.0);
+    shift_features_=declare_parameter("shift_features",false);
+    compress_from_=declare_parameter("compress_from_m",0.0);
     const auto classes=declare_parameter<std::vector<std::string>>("classes",{"car","person"});
     // Multi-sweep (CenterPoint only): merge this many recent scans using per-scan odometry poses.
     sweeps_=static_cast<int>(declare_parameter("sweeps",1));
@@ -202,8 +206,12 @@ class LidarVehicleDetector final : public rclcpp::Node {
         !std::isfinite(score_) || score_<=0 || score_>=1 || !std::isfinite(rate_) || rate_<=0 || rate_>20 ||
         !std::isfinite(stale_) || stale_<=0 || stale_>0.75 || (model_type_!="pointpillars" && model_type_!="centerpoint"))
       throw std::invalid_argument("Invalid trained LiDAR detector parameters");
-    // PointPillars (KITTI) only sees 0..69.12 m forward; CenterPoint (nuScenes) sees +-51.2 m around.
-    const double range_min=model_type_=="centerpoint" ? -51.2 : 0.0, range_max=model_type_=="centerpoint" ? 51.2 : 69.12;
+    // PointPillars (KITTI) only sees 0..69.12 m forward; CenterPoint (nuScenes) sees +-51.2 m around (moved ahead
+    // by forward_shift_m).
+    if (!std::isfinite(forward_shift_) || std::abs(forward_shift_)>40 || (model_type_!="centerpoint" && forward_shift_!=0))
+      throw std::invalid_argument("forward_shift_m must be within +-40 m (CenterPoint only)");
+    const double range_min=model_type_=="centerpoint" ? -51.2+forward_shift_ : 0.0,
+                 range_max=model_type_=="centerpoint" ? 51.2+forward_shift_ : 69.12;
     if (!std::isfinite(min_forward_) || !std::isfinite(max_forward_) || min_forward_<range_min ||
         max_forward_>range_max || min_forward_>=max_forward_ || max_forward_<=0)
       throw std::invalid_argument("min/max_forward_m outside the model's trained range");
@@ -221,6 +229,8 @@ class LidarVehicleDetector final : public rclcpp::Node {
         throw std::invalid_argument("CenterPoint score thresholds must be >= 0.1 (the model's candidate floor)");
       CenterPointConfig config;config.engine_path=engine;config.score_threshold=static_cast<float>(detector_threshold);
       config.max_output=200;config.z_offset=static_cast<float>(z_offset_);
+      config.forward_shift=static_cast<float>(forward_shift_);config.shift_features=shift_features_;
+      config.compress_from=static_cast<float>(compress_from_);
       auto centerpoint=std::make_unique<CenterPointDetector>(config);
       centerpoint_=centerpoint.get();
       detector_=std::move(centerpoint);
@@ -640,6 +650,8 @@ class LidarVehicleDetector final : public rclcpp::Node {
   mutable std::uint64_t gyro_predictions_{};
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
   std::string frame_,intensity_field_,model_type_,error_{"Waiting for LiDAR"};
+  double forward_shift_{},compress_from_{};
+  bool shift_features_{false};
   double intensity_scale_{},score_{},rate_{},stale_{},min_forward_{},max_forward_{},z_offset_{},last_age_{},processing_ms_{};
   std::array<double,3> mask_min_{},mask_max_{};
   std::vector<bool> enabled_classes_;

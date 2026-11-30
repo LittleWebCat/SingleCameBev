@@ -31,8 +31,9 @@ class GpuPillarizer {
   GpuPillarizer &operator=(const GpuPillarizer &) = delete;
   cudaError_t allocate(std::size_t max_points);
   // Writes points / ages / offsets / flat (device) and returns the pillar and point counts (synchronises).
-  cudaError_t run(const std::vector<GpuSweep> &sweeps, float z_offset, float intensity_scale, float4 *points, float *ages,
-                  int *offsets, int *flat, int &pillars, int &accepted, cudaStream_t stream);
+  // y_shift is subtracted from the model y (the window moved ahead), grid_min_y is the model y of the first row.
+  cudaError_t run(const std::vector<GpuSweep> &sweeps, float z_offset, float intensity_scale, float y_shift, float grid_min_y,
+                  float4 *points, float *ages, int *offsets, int *flat, int &pillars, int &accepted, cudaStream_t stream);
 
  private:
   std::size_t max_points_ = 0, temp_bytes_ = 0;

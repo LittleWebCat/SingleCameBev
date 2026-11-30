@@ -1,5 +1,7 @@
 # CenterPoint-PointPillar (OpenPCDet, nuScenes weights) from fresh raw Ouster scans, rendered flat in os_sensor.
-# 360 degrees, +-51.2 m, 10 classes. Dimensions/yaw are predictions; Ouster domain accuracy remains provisional.
+# 360 degrees, -32..70.4 m ahead (the trained +-51.2 m window moved 19.2 m forward), +-51.2 m to the sides,
+# 10 classes. Dimensions/yaw are predictions; Ouster domain accuracy remains provisional.
+# window:=centered (lidar_vehicle_detector.launch.py) gives back the trained +-51.2 m.
 /**:
   ros__parameters:
     model_type: centerpoint
@@ -39,8 +41,23 @@
     intensity_scale: 255.0
     # Ouster is about 1.8 m above ground, close to the nuScenes LIDAR_TOP (about 1.84 m).
     z_offset_m: 0.0
-    min_forward_m: -51.2
-    max_forward_m: 51.2
+    # Detection window moved ahead: forward_shift_m keeps the same 512 x 512 pillar grid (same cost) and must be a
+    # multiple of 1.6 m (the backbone's coarsest stride). With true coordinates (shift_features false) and the
+    # forward-coordinate feature compressed beyond compress_from_m (so the far edge reads 51.2 m, as trained),
+    # boxes up to about 32 m are the same as with the centred window. Oct 10 drive (1680 scans, vehicles within
+    # 30 m to the side, checked against the centred model once the car is 10-40 m from the same place):
+    #                      found at 51-60 / 60-70 m   confirmed 51-60 / 60-70 m   0-30 m vs centred
+    #   centred +-51.2         -    /   -                -    /   -              (same)
+    #   moved, compressed     56 %  /  46 %             61 %  /  52 %            same boxes
+    #   moved, true coords    41 %  /  31 %             52 %  /  43 %            same boxes
+    #   scene moved back      61 %  /  50 %             65 %  /  54 %            ~40 % of near boxes change
+    # (found: share of the scans in which a vehicle seen close later was detected there; confirmed: share of the
+    # far boxes the centred model confirms close up; at 30-51 m 71 % / 75 % against 67 % / 73 % centred.)
+    forward_shift_m: 19.2
+    shift_features: false
+    compress_from_m: 32.0
+    min_forward_m: -32.0
+    max_forward_m: 70.4
     # Same measured vehicle/mount envelope as the ground processor; mirrors excluded.
     self_mask_enabled: true
     self_mask_min_x_m: -2.131

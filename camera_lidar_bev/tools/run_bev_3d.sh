@@ -17,7 +17,20 @@
 # --max-speed-mph N: the cap of the planner and the path tracker (default 10 mph, both); for comparing with your own
 # driving use about your usual speed. The DBW bridge has its own --max-speed-mph and commands the lowest of the three.
 #
+# --lidar-window front|centered: CenterPoint's detection window, front (default) -32..70.4 m ahead (the trained window
+# moved 19.2 m forward, same cost; config/perception/lidar_centerpoint_detector.yaml), centered the trained +-51.2 m.
+#
+# --detector centerpoint|centerpoint_ft: centerpoint (default) the C++ / TensorRT CenterPoint above (nuScenes weights,
+# 3 sweeps); centerpoint_ft the CenterPoint fine-tuned on this rig (models/centerpoint_pillar_ft, +-76.8 m, 10 sweeps,
+# map road heights; tools/centerpoint_ft_detector.py, ~15 ms per scan after sudo jetson_clocks). Same topic, so only one
+# of them may run.
+# --ft-max-rate HZ: network runs per second for centerpoint_ft (default 20; 10 halves its GPU use).
+# --ft-score S: centerpoint_ft score threshold (default 0.5, the model's recommendation; 0.3 finds more far vehicles,
+# evaluation/centerpoint_ft_vs_default_001.txt).
+#
 #   bash tools/run_bev_3d.sh [--map maps/local_gps_recording_002] [--no-plots] [--lanes] [--tracker] [--dbw] [--max-speed-mph N]
+#                            [--lidar-window front|centered] [--detector centerpoint|centerpoint_ft] [--ft-max-rate HZ]
+#                            [--ft-score S]
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
@@ -29,6 +42,10 @@ PLANNER_ARGS=()
 TRACKER_SPEED=()
 DBW=0
 MPS=4.4704
+LIDAR_WINDOW=front
+DETECTOR=centerpoint
+FT_RATE=20
+FT_SCORE=0.5
 while [ $# -gt 0 ]; do
   case $1 in
     --map) MAP=$2; shift 2 ;;
@@ -38,7 +55,11 @@ while [ $# -gt 0 ]; do
     --dbw) TRACKER=1; DBW=1; shift ;;
     --max-speed-mph) MPS=$(/usr/bin/python3 -c "import sys; v=float(sys.argv[1]); assert 0 < v <= 25, 'max speed must be 0..25 mph'; print(round(v*0.44704, 4))" "$2") || exit 2
                      PLANNER_ARGS+=(--max-speed-mps "$MPS"); TRACKER_SPEED=(-p preview_speed_mps:=$MPS); shift 2 ;;
-    -h|--help) sed -n 2,20p "$0"; exit 0 ;;
+    --lidar-window) LIDAR_WINDOW=$2; [ "$2" = front ] || [ "$2" = centered ] || { echo "--lidar-window: front or centered"; exit 2; }; shift 2 ;;
+    --detector) DETECTOR=$2; [ "$2" = centerpoint ] || [ "$2" = centerpoint_ft ] || { echo "--detector: centerpoint or centerpoint_ft"; exit 2; }; shift 2 ;;
+    --ft-max-rate) FT_RATE=$2; shift 2 ;;
+    --ft-score) FT_SCORE=$2; shift 2 ;;
+    -h|--help) sed -n 2,33p "$0"; exit 0 ;;
     *) echo "unknown option $1"; exit 2 ;;
   esac
 done
@@ -118,10 +139,25 @@ fi
 echo "  waiting until localized (drive onto / stay on the mapped route)..."
 wait_for 120 "localization" localized || echo "  continuing; RViz fills in once localized"
 
-echo "3/8 CenterPoint 3D detection"
-if running '[l]idar_vehicle_detector --ros'; then echo "  detector already running (reused)"; else
-  start detector ros2 launch bev_bringup lidar_vehicle_detector.launch.py model:=centerpoint \
-    odometry_topic:=/camera_lidar_bev/localization/odometry rviz:=false
+if [ "$DETECTOR" = centerpoint_ft ]; then
+  echo "3/8 CenterPoint-FT 3D detection (fine-tuned, +-76.8 m)"
+  if running 'tools/[c]enterpoint_ft_detector.py'; then echo "  detector already running (reused)"
+  elif running '[l]idar_vehicle_detector --ros'; then
+    echo "  ! the C++ CenterPoint is running and publishes the same topic: stop it first (or leave out --detector)"; stop_all
+  elif [ ! -f ../models/centerpoint_pillar_ft/onnx/rpn.onnx ]; then echo "  ! ../models/centerpoint_pillar_ft is missing"; stop_all
+  else
+    [ -f "$MAP/ground_z_enu.npz" ] || /usr/bin/python3 tools/build_ground_grid.py --map "$MAP"  # road heights, once per map
+    start detector "$ROOT/../.venv/bin/python" tools/centerpoint_ft_detector.py --map "$MAP" --max-rate "$FT_RATE" --score "$FT_SCORE"
+  fi
+else
+  echo "3/8 CenterPoint 3D detection ($LIDAR_WINDOW window)"
+  if running '[l]idar_vehicle_detector --ros'; then echo "  detector already running (reused, with the window it was started with)"
+  elif running 'tools/[c]enterpoint_ft_detector.py'; then
+    echo "  ! CenterPoint-FT is running and publishes the same topic: stop it first (or use --detector centerpoint_ft)"; stop_all
+  else
+    start detector ros2 launch bev_bringup lidar_vehicle_detector.launch.py model:=centerpoint window:=$LIDAR_WINDOW \
+      odometry_topic:=/camera_lidar_bev/localization/odometry rviz:=false
+  fi
 fi
 
 echo "4/8 RViz bridge"

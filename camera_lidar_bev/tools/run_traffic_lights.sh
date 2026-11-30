@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Live traffic lights on the narrow front camera: starts the camera (USB 4.1.3.3, 1024x768 @ 30, rig_20261125) if it
 # is not running yet, then tools/traffic_light_detector.py (TLNet FP16 engine). Ctrl+C stops what this started.
-# Builds the TensorRT engine from models/tlnet/tlnet_n_all3.onnx first if it is missing (engines are per GPU).
-# The earlier model: add --engine ../models/tlnet/tlnet_n_full_fp16.engine
+# Builds the TensorRT engine from models/tlnet/tlnet_n_all3y.onnx first if it is missing (engines are per GPU).
+# An earlier model: add --engine ../models/tlnet/tlnet_n_all3_fp16.engine (or tlnet_n_full_fp16.engine)
 #
 #   bash tools/run_traffic_lights.sh [--show] [other traffic_light_detector.py options]
 #   Also starts tools/traffic_light_mapper.py (live colour per mapped light / signal for the 3D view; needs map
@@ -21,9 +21,9 @@ stop_all() { trap - INT TERM EXIT; for (( i=${#STARTED[@]}-1; i>=0; i-- )); do k
   sleep 2; for p in "${STARTED[@]}"; do kill -TERM -- -"$p" 2> /dev/null; done; echo "Stopped. Logs: $LOGS"; exit 0; }
 trap stop_all INT TERM EXIT
 
-if [ ! -f "$MODELS/tlnet_n_all3_fp16.engine" ]; then
+if [ ! -s "$MODELS/tlnet_n_all3y_fp16.engine" ]; then
   echo "Building the TensorRT engine (once, ~3 min)..."
-  /usr/src/tensorrt/bin/trtexec --onnx="$MODELS/tlnet_n_all3.onnx" --fp16 --saveEngine="$MODELS/tlnet_n_all3_fp16.engine" \
+  /usr/src/tensorrt/bin/trtexec --onnx="$MODELS/tlnet_n_all3y.onnx" --fp16 --saveEngine="$MODELS/tlnet_n_all3y_fp16.engine" \
     --memPoolSize=workspace:256 > "$MODELS/build.log" 2>&1 || { echo "engine build failed: $MODELS/build.log"; exit 1; }
 fi
 cam=front_narrow

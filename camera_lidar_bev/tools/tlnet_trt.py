@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """TLNet traffic-light detector on TensorRT (front narrow camera), without ROS.
 
-The model (models/tlnet/tlnet_n_all3.onnx, see its README; tlnet_n_full.onnx is the earlier one, same input / output) takes the top 448 rows of the 1024 x 768 narrow image as
+The model (models/tlnet/tlnet_n_all3y.onnx, see its README; tlnet_n_all3.onnx and tlnet_n_full.onnx are the earlier
+ones, same input / output) takes the top 448 rows of the 1024 x 768 narrow image as
 RGB 0-1 (1 x 3 x 448 x 1024) and gives 8960 candidates x (cx, cy, w, h, red, yellow, green, other), scores already
 sigmoid, no NMS. Here everything after the JPEG/raw image arrives stays on the GPU: the strip is uploaded as uint8,
 converted to float RGB CHW, run through the FP16 engine, thresholded and NMS'd per class (torchvision), and only the
@@ -9,10 +10,10 @@ few final boxes come back. The work runs on its own CUDA stream with the lowest 
 processes' higher-priority streams go first; the engine's workspace is 256 MB at most.
 
 Build the engine once on the Thor (engines are tied to the GPU and TensorRT version):
-  /usr/src/tensorrt/bin/trtexec --onnx=models/tlnet/tlnet_n_all3.onnx --fp16 \
-      --saveEngine=models/tlnet/tlnet_n_all3_fp16.engine --memPoolSize=workspace:256
+  /usr/src/tensorrt/bin/trtexec --onnx=models/tlnet/tlnet_n_all3y.onnx --fp16 \
+      --saveEngine=models/tlnet/tlnet_n_all3y_fp16.engine --memPoolSize=workspace:256
 
-  det = TLNet('models/tlnet/tlnet_n_all3_fp16.engine'); boxes = det(bgr_frame)   # [(x0, y0, x1, y1, class, score)]
+  det = TLNet('models/tlnet/tlnet_n_all3y_fp16.engine'); boxes = det(bgr_frame)   # [(x0, y0, x1, y1, class, score)]
 """
 from pathlib import Path
 
@@ -79,7 +80,7 @@ class TLNet:
 
 
 def default_engine():
-    return Path(__file__).resolve().parents[2] / 'models/tlnet/tlnet_n_all3_fp16.engine'  # tlnet_n_full: the earlier model
+    return Path(__file__).resolve().parents[2] / 'models/tlnet/tlnet_n_all3y_fp16.engine'  # all3, full: earlier models
 
 
 if __name__ == '__main__':

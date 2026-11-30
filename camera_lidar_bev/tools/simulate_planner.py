@@ -52,8 +52,8 @@ import time
 os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
 import numpy as np
 
-from planner_core import (PlannerConfig, RoutePlanner, lane_chain as core_lane_chain, load_left_turns, load_road_room,
-                          load_signals, load_stops, route_crossing)
+from planner_core import (PlannerConfig, RoutePlanner, lane_chain as core_lane_chain, load_fixtures, load_left_turns, load_road_room,
+                          load_signals, load_speed_zones, load_stops, route_crossing)
 from route_geometry import Route
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,13 +62,16 @@ EGO_LENGTH, EGO_WIDTH = 4.48, 1.791  # 2025 Nissan LEAF
 SCENARIOS = ['slow_lead', 'lead_brakes', 'stopped_car', 'cut_in', 'pull_out', 'crossing_ped', 'crossing_car',
              'oncoming', 'stop_and_go', 'dense']
 LIGHT_SCENARIOS = ['light_red', 'light_green', 'light_yellow', 'light_cycle', 'light_red_queue']
-INTERSECTION_SCENARIOS = ['intersection_oncoming', 'intersection_oncoming_yellow']
+INTERSECTION_SCENARIOS = ['intersection_oncoming', 'intersection_oncoming_yellow', 'intersection_oncoming_stops',
+                          'intersection_oncoming_slows_goes']
 CONE_SCENARIOS = ['static_cone', 'static_cone_oncoming', 'ped_stops_in_lane', 'edge_still_ped', 'edge_ped_steps_out']
 # Oncoming HD-map lanes at the route's intersections (2026-11-27 map): (intersection, lane, crosses the route).
 # The route turns left at 0, 2 and 3, across the oncoming lanes; at 1 and 4 it goes straight and they pass by.
 ONCOMING = [(0, 167, True), (2, 193, True), (3, 208, True), (3, 209, True), (1, 179, False), (4, 212, False)]
 CAR, PED = (4.6, 1.85), (0.6, 0.6)
-LIGHT_DETECT = ((20.0, 0.88), (40.0, 0.34), (60.0, 0.20))  # front-camera colour found per frame by range (measured)
+# front-camera colour found per frame by range: measured with the 2026-11-29 mapper on four drives (tools/
+# eval_light_mapping.py: 100 / 99 / 93 / 96 % at 0-20 / 20-40 / 40-60 / 60-90 m), a little below; was 0.88 / 0.34 / 0.20
+LIGHT_DETECT = ((40.0, 0.95), (90.0, 0.90))
 LANE_W = 3.4
 
 
@@ -141,6 +144,10 @@ class PathActor(Actor):
 
     def update(self, t, dt):
         if t >= self.start:
+            for t0, fn in self.script:
+                if t >= t0:
+                    fn(self, t, dt)
+            self.v = max(0.0, self.v + self.a * dt)
             self.d += self.v * dt
 
     def present(self, t):
@@ -224,7 +231,8 @@ def make_intersection_scenario(name, route, rng, cfg, map_dir):
     """An oncoming car on its HD-map lane through one of the route's intersections. Crossing cases (the ego turns left
     across it) are timed to reach the crossing point around when the ego does; passing cases (ego straight) check that
     the ego does not brake for traffic that stays in its own lane. Returns (s0, v0, actors, conflict info)."""
-    pool = [o for o in ONCOMING if o[2] and o[0] in (2, 3)] if name.endswith('_yellow') else ONCOMING
+    pool = ([o for o in ONCOMING if o[2] and o[0] in (2, 3)] if name.endswith('_yellow') else
+            [o for o in ONCOMING if o[2]] if name.endswith(('_stops', '_slows_goes')) else ONCOMING)
     inter, lane, crosses = pool[int(rng.integers(len(pool)))]
     path = lane_chain(map_dir, lane)
     layers = json.loads((Path(map_dir) / 'hdmap/hdmap3d_enu.json').read_text())['layers']
@@ -252,6 +260,23 @@ def make_intersection_scenario(name, route, rng, cfg, map_dir):
     d0 = d_c - speed * arrive
     start = 0.0 if d0 >= 0 else -d0 / speed
     actor = PathActor('car', CAR, path, speed, start=start, d0=max(d0, 0.0))
+    if cp is not None and name in ('intersection_oncoming_stops', 'intersection_oncoming_slows_goes'):
+        # it brakes from b m before the crossing: to a stop 6-15 m before it (giving way / turning off), or down to
+        # 1-2 m/s 3-8 m before it and then speeds up again through the crossing (a rolling stop: the risky case)
+        b = float(rng.uniform(25.0, 45.0))
+        stop_gap = float(rng.uniform(6.0, 15.0)) if name.endswith('_stops') else float(rng.uniform(3.0, 8.0))
+        v_low = 0.0 if name.endswith('_stops') else float(rng.uniform(1.0, 2.0))
+        decel = (speed * speed - v_low * v_low) / (2 * max(b - stop_gap, 1.0))
+        def brake(a, t, dt, d_c=d_c, b=b, v_low=v_low, decel=decel):
+            if getattr(a, 'phase', 0) == 0 and a.d >= d_c - b:
+                a.phase, a.a = 1, -decel
+            if getattr(a, 'phase', 0) == 1 and a.v <= v_low + 1e-3:
+                a.phase, a.v = 2, v_low
+                a.a = 0.0 if v_low == 0.0 else 1.5  # stays stopped, or goes again
+            if getattr(a, 'phase', 0) == 2 and a.v >= speed:
+                a.a = 0.0
+        actor.script.append((0.0, brake))
+        actor.arrival_note = 'stops' if name.endswith('_stops') else 'slows_goes'
     scripts = {}
     if name.endswith('_yellow'):  # green until the ego is 1-4 s from the line, then 3 s yellow, then red for 15 s
         scripts[inter] = DilemmaLight(float(rng.uniform(1.0, 4.0)), 15.0)
@@ -443,7 +468,7 @@ def run_episode(job):
     signals = load_signals(route, Path(opts['map']), cfg)
     scripts, light_sig, replay, conflict, cone_obj = {}, None, None, None, None
     if name == 'replay':
-        s0, v0, actors, replay = replay_scenario(opts['dataset'], route, rng, cfg)
+        s0, v0, actors, replay = replay_scenario(opts['dataset'], route, rng, cfg, opts.get('replay_from_s'))
     elif name.startswith('light_'):
         s0, v0, actors, scripts, light_sig = make_light_scenario(name, route, signals, rng, cfg)
     elif name in CONE_SCENARIOS:
@@ -456,6 +481,9 @@ def run_episode(job):
     planner = RoutePlanner(route, stops, cfg, signals)
     planner.left_turns = load_left_turns(route, Path(opts['map']), cfg)
     planner.road_room = load_road_room(route, Path(opts['map']))
+    if replay:  # recorded drive: the map structure, learned roadside clutter and your speed zones, as on the car
+        planner.fixtures = load_fixtures(route, Path(opts['map']), cfg)
+        planner.zones = load_speed_zones(Path(opts['map']) / 'speed_zones.json', route.length)
     ego_lat = 0.0  # sideways from the route (left +): follows the plan's offset when passing around something
     cone_m = {'min_clearance_m': 99.0, 'passed': False, 'stopped_before': False, 'max_offset_m': 0.0}
     truth = {sig['id']: scripts.get(sig['id'], lambda t: 'green') for sig in signals}
@@ -490,7 +518,7 @@ def run_episode(job):
             planner.observe_light(sig['id'], colour, t)
         planner.update_signals(s, v, t)
         lead = planner.lead_vehicle(frame_t, frame + objects, s, now=t, v_ego=v)
-        planner.update_left_turns(s, t)
+        planner.update_left_turns(s, t, v)
         p = planner.plan(s, ego_lat, max(0.0, v + rng.normal(0, 0.05)), lead)
         target_lat = float(planner.nudge_profile([s])[0][0]) if planner.nudges else 0.0
         ego_lat += (target_lat - ego_lat) * DT / 0.5  # steering follows the planned offset with a 0.5 s lag
@@ -584,7 +612,7 @@ def run_episode(job):
                     m['avoidable'] = int(rel < 0.1 or (room > 0 and rel * rel / (2 * room) <= 6.5))
         if opts.get('on_step'):  # live view (tools/sim_live.py): everything about this step, in process only
             opts['on_step']({'t': t, 's': s, 'v': v, 'a': a, 'a_cmd': a_cmd, 'route': route, 'cfg': cfg, 'actors': actors,
-                             'frame': frame, 'plan': p, 'lead': lead, 'planner': planner, 'signals': signals,
+                             'frame': frame + objects, 'plan': p, 'lead': lead, 'planner': planner, 'signals': signals,
                              'truth': {k: f(t) for k, f in truth.items()}, 'light_sig': light_sig, 'metrics': m,
                              'light_metrics': lm, 'name': name, 'seed': seed})
         if opts.get('trace'):
@@ -630,7 +658,7 @@ class Replay:
         return self.frames[min(i, len(self.frames) - 1)][1]
 
     def __call__(self, t, ego_xy):
-        return [(p[0], p[1], p[2], max(sz[:2]), min(sz[:2]), cls, 0.7, yaw) for g, cls, p, sz, yaw in self.at(t)
+        return [(p[0], p[1], p[2], max(sz[:2]), min(sz[:2]), cls, 0.7, yaw, sz[2]) for g, cls, p, sz, yaw in self.at(t)
                 if math.hypot(p[0] - ego_xy[0], p[1] - ego_xy[1]) < 60]
 
     def truth(self, t, ego_xy):
@@ -638,16 +666,25 @@ class Replay:
                 if math.hypot(p[0] - ego_xy[0], p[1] - ego_xy[1]) < 15]
 
 
-def replay_scenario(dataset, route, rng, cfg):
-    """Start the ego where the recording car was at a random moment; the recorded traffic is replayed around it."""
+def replay_scenario(dataset, route, rng, cfg, from_s=None):
+    """Start the ego where the recording car was at a random moment (or from_s seconds into the recording, at the
+    speed it had then); the recorded traffic is replayed around it."""
     from prediction_dataset import load_dataset
     frames, _, _, ego_poses = load_dataset(Path(dataset), 0.35)
-    i = int(rng.integers(0, max(1, len(frames) - 700)))
+    times = np.array([f[0] for f in frames])
+    poses = np.asarray(ego_poses)
+    if from_s is None:
+        i = int(rng.integers(0, max(1, len(frames) - 700)))
+        v0 = 0.6 * cfg.max_speed_mps
+    else:
+        i = int(np.clip(np.searchsorted(times, times[0] + from_s), 0, len(frames) - 1))
+        j0, j1 = max(i - 5, 0), min(i + 5, len(frames) - 1)
+        v0 = float(np.hypot(*(poses[j1, :2] - poses[j0, :2])) / max(times[j1] - times[j0], 1e-3))
     t0 = frames[i][0]
-    x, y, _, yaw = np.asarray(ego_poses)[i]  # the recording car's LiDAR pose per frame
+    x, y, _, yaw = poses[i]  # the recording car's LiDAR pose per frame
     proj = route.project(float(x), float(y), float(yaw), max_dist=4.0)
     s0 = proj[0] if proj else float(rng.uniform(20, route.length - 260))
-    return s0, 0.6 * cfg.max_speed_mps, [], Replay(frames, t0)
+    return s0, v0, [], Replay(frames, t0)
 
 
 def main():

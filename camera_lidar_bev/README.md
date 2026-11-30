@@ -76,7 +76,7 @@ Ctrl+C after the signalized intersections prints the measured detection rate by 
 
 ### Far vehicles at intersections (test plan)
 
-The LiDAR detector reaches 51 m. [Far-vehicle camera test plan](docs/far_vehicle_camera_test_plan.md): the side cameras
+The LiDAR detector reaches 70 m ahead (32 m behind). [Far-vehicle camera test plan](docs/far_vehicle_camera_test_plan.md): the side cameras
 watch both directions when waiting on a T-junction's side road (about 70 m), the narrow camera the opposite lane at
 four-way intersections (114-120 m); coverage from `python3 tools/intersection_camera_coverage.py`.
 
@@ -235,7 +235,8 @@ The project provides live sensor inputs and recording, camera-colored LiDAR, sta
 - [Camera object labels and observed extents](docs/camera_objects.md): native C++/TensorRT YOLO11n labels people and vehicles, with consistent camera/BEV colors and boxes enclosing accepted visible LiDAR returns. Bicycle labeling is available in the detector configuration. This association path does not infer complete 3D dimensions or heading.
 - [Camera labels on learned LiDAR boxes](docs/camera_lidar_boxes.md): camera-matched car/person predictions with unchanged LiDAR dimensions, yaw and score, native points for context, and a labeled camera pane beside the flat BEV.
 - [Combined image/BEV display](docs/combined_bev_display.md): camera 2D labels, projected LiDAR 3D boxes and image road/lane masks, with live and recorded-data entry points.
-- [CenterPoint 3D detection](docs/live_3d_planning.md#centerpoint-3d-detection): CenterPoint-PointPillar (nuScenes weights, 10 classes, 360 degrees, +-51.2 m) in native C++/TensorRT with 3 merged sweeps placed by localization poses and the Ouster gyro (`model:=centerpoint`). Ouster-domain accuracy remains unvalidated.
+- [CenterPoint 3D detection](docs/live_3d_planning.md#centerpoint-3d-detection): CenterPoint-PointPillar (nuScenes weights, 10 classes, 360 degrees, -32..70.4 m ahead and +-51.2 m to the sides) in native C++/TensorRT with 3 merged sweeps placed by localization poses and the Ouster gyro (`model:=centerpoint`). Ouster-domain accuracy remains unvalidated.
+- [Fine-tuned CenterPoint](docs/live_3d_planning.md#fine-tuned-centerpoint-option) (`run_bev_3d.sh --detector centerpoint_ft`): fine-tuned on this rig, +-76.8 m, 10 sweeps, map road heights; on the 2026-10-10 drive surer far boxes than the default model.
 - [TransFusion-L / BEVFusion-L offline comparison](docs/lidar_transfusion.md): both nuScenes checkpoints of the sparse-voxel transformer detector run on the Thor (spconv built for CUDA 13 / compute 11.0) and are compared with CenterPoint on a recorded drive ([full analysis](docs/lidar_detector_comparison.md)): much steadier boxes and far fewer apparent false people, but about 200 ms per scan in PyTorch. Not live.
 - [Mapped stop signs, traffic lights and stop lines](docs/live_3d_planning.md#stop-signs-traffic-lights-and-stop-lines-on-the-map): camera detections located with LiDAR during a drive, reviewed on a local page (`tools/review_landmarks.py`), and shown in RViz; stop lines are estimated at the route point nearest each sign, not detected paint.
 - [Route planner and drive recording](docs/live_3d_planning.md#route-planner-shadow-mode-and-drive-recording): a shadow-mode speed/path planner along the mapped route with stops at kept stop lines, IDM car following on tracked objects, yielding to crossing / cutting-in objects, live measured-vs-planned charts, and per-drive CSV / plan / MCAP recordings. No vehicle commands. A ROS-free [traffic simulation](docs/live_3d_planning.md#traffic-simulation-safety-test) tests it in ten randomized scenarios (no avoidable collisions in 400 episodes at 10 mph).

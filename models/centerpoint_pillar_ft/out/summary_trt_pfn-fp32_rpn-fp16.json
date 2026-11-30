@@ -1,0 +1,48 @@
+{
+ "backend": "trt_pfn-fp32_rpn-fp16",
+ "device": "NVIDIA Thor",
+ "torch": "2.13.0+cu130",
+ "scans": 20,
+ "passes": 5,
+ "latency_ms": {
+  "input": {
+   "median": 3.1140799997046997,
+   "p90": 4.0034028997979485
+  },
+  "voxelize": {
+   "median": 3.83119150001221,
+   "p90": 4.877074600608466
+  },
+  "pfn": {
+   "median": 9.266730500257836,
+   "p90": 10.324290400512837
+  },
+  "scatter": {
+   "median": 4.841099500026758,
+   "p90": 5.851067100229557
+  },
+  "rpn": {
+   "median": 41.582554500109836,
+   "p90": 43.269909500213544
+  },
+  "decode": {
+   "median": 6.990008999764541,
+   "p90": 8.288283200545266
+  }
+ },
+ "total_ms": {
+  "median": 70.44449449995227,
+  "p90": 72.81693350059868
+ },
+ "check": {
+  "ref_boxes": 1194,
+  "found": 1186,
+  "ref_boxes_confident": 184,
+  "found_confident": 183,
+  "new_confident": 0,
+  "score_diff_median": 0.00030000000000002247,
+  "score_diff_max": 0.04139999999999999,
+  "centre_diff_max_m": 0.007070879072240397
+ },
+ "tensorrt": "10.13.3.9"
+}

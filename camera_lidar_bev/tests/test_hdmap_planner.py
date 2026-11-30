@@ -247,11 +247,22 @@ class TrafficLightTest(unittest.TestCase):
         self.assertFalse(close.signals[0]['target'])
 
     def test_unknown_policy(self):
-        go, stop = self.planner(), self.planner(unknown_light='stop')
+        go, stop = self.planner(unknown_light='go'), self.planner()  # 'stop' is the default since 2026-11-29
         for pl in (go, stop):
             pl.update_signals(80.0, 4.0, 0.0)
         self.assertFalse(go.signals[0]['target'])
         self.assertTrue(stop.signals[0]['target'])
+
+    def test_green_out_of_view_at_the_line_stands(self):
+        pl = self.planner()
+        self.see(pl, 'green', 0.0, 80.0, 4.0)
+        pl.update_signals(93.0, 4.0, 3.0)  # light gone from view (held 2 s ran out), 4 m before the stop point
+        self.assertEqual(pl.signals[0]['state'], 'unknown')
+        self.assertFalse(pl.signals[0]['target'])
+        pl2 = self.planner()
+        self.see(pl2, 'red', 0.0, 80.0, 4.0)
+        pl2.update_signals(93.0, 0.0, 3.0)  # a red that goes out of view: still a stop
+        self.assertTrue(pl2.signals[0]['target'])
 
     def test_map_signals(self):
         if not (MAP / 'hdmap/hdmap3d_enu.json').exists():
@@ -287,3 +298,29 @@ class SimulationTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class LightMapperTest(unittest.TestCase):
+    """tools/traffic_light_mapper.LightMapper: a light whose own box drops out must not take its neighbour's colour."""
+
+    class Cam:  # pinhole looking along +x of os_sensor, image 1024 x 768
+        k = np.array([[1000.0, 0, 512], [0, 1000.0, 384], [0, 0, 1]])
+
+        def project(self, p):
+            return (512 - 1000 * p[1] / p[0], 384 - 1000 * p[2] / p[0]) if p[0] > 1 else None
+
+    def test_neighbour_box_not_taken(self):
+        from traffic_light_mapper import LightMapper
+        # two heads 1.3 m apart, 35 m ahead: ours (id 1) green, the neighbour (id 2) red; projections 25 px off
+        pos = [(35.0, 0.0, 5.0), (35.0, -1.3, 5.0)]
+        mp = LightMapper(self.Cam(), [1, 2], pos)
+        proj = mp.project(np.eye(3), np.zeros(3))
+        def box(i, colour):
+            (u, v), _ = proj[i]
+            return {'box': [u + 25 - 6, v - 14, u + 25 + 6, v + 14], 'colour': colour, 'stable': True}
+        for k in range(6):
+            mp.step(k * 0.033, proj, [box(1, 'green'), box(2, 'red')])
+        self.assertEqual((mp.state[1]['colour'], mp.state[2]['colour']), ('green', 'red'))
+        for k in range(6, 12):  # our weak green box drops out every other frame
+            mp.step(k * 0.033, proj, [box(2, 'red')] + ([box(1, 'green')] if k % 2 else []))
+            self.assertEqual(mp.state[1]['colour'], 'green')

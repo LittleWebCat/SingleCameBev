@@ -1,0 +1,27 @@
+CenterPoint-PointPillar (models/lidar_objects_002, FP16) detection window moved forward - offline, 2026-11-29
+Data: data/sweeps_20261010 (2026-10-10 drive, 1680 scans at 10 Hz), 3 sweeps, max span 0.35 s, GPU sweep merge,
+per-class thresholds of config/perception/lidar_centerpoint_detector.yaml.
+  centerpoint_sweep_eval models/lidar_objects_002/centerpoint_pillar_fp16.plan data/sweeps_20261010 OUT.jsonl 3 0.35 gpu SHIFT MODE
+MODE: shifted = the network sees the scene moved back by SHIFT; true = true coordinates (grid moved);
+      a number = true coordinates, forward-coordinate feature compressed from that many metres so the far edge reads 51.2 m.
+No ground truth. Vehicles (car, truck, bus, trailer, construction vehicle) within 30 m to the side.
+  found: of the scans in which a place where the centred model later sees a vehicle 15-35 m ahead was at this range,
+         the share with a same-class box within 2.5 m (map frame, poses from scans.csv).
+  confirmed: of the boxes at this range whose place the car later passed 10-40 m from (3+ scans), the share the centred
+             model detects there (within 2 m) in at least half of those scans.
+  near: thresholded boxes matched to the centred model within 1 m (same class) / centred model's boxes.
+
+window                        found 30-51 / 51-60 / 60-70 m   confirmed 30-51 / 51-60 / 60-70 m   near -10..30 m (vehicles, people)
+centred +-51.2 (shift 0)      67 % / 11 % /  0 %              73 % /  -   /  -                    (reference)
+shift 18.8, scene moved       73 % / 63 % / 50 %              77 % / 66 % / 58 %                  vehicles 2207/3402, people 1071/2297
+shift 18.8, true coords       67 % / 41 % / 31 %              75 % / 53 % / 41 %                  vehicles 3039/3402, people 1711/2297
+shift 19.2, scene moved       73 % / 61 % / 50 %              77 % / 65 % / 54 %                  vehicles 2210/3402, people 1160/2297
+shift 19.2, true coords       68 % / 41 % / 31 %              76 % / 52 % / 43 %                  vehicles 3400/3402, people 2297/2297
+shift 19.2, compressed 32 m   71 % / 56 % / 46 %              75 % / 61 % / 52 %                  vehicles 3398/3402, people 2290/2297  <- default
+shift 19.2, compressed 40 m   70 % / 54 % / 46 %              75 % / 60 % / 52 %                  vehicles 3399/3402, people 2295/2297
+
+18.8 m is not a multiple of the backbone's coarsest stride (8 pillars = 1.6 m), so every box moves on the feature grid.
+Run-to-run (GPU atomics order the points in a pillar differently): 25794 / 25805 thresholded boxes within 10 cm.
+Detector time median 10-17 ms in every configuration (same grid).
+Live node (lidar_vehicle_detector, config defaults, single sweep, bag replay on domain 89): boxes -32.0 .. 70.0 m,
+314 of 5657 beyond 51.2 m in 37 s, 16.5 ms per scan.

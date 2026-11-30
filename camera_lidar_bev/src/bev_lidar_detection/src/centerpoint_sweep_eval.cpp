@@ -1,8 +1,11 @@
 // Offline single- vs multi-sweep CenterPoint over extracted recording scans.
 //
-// Usage: centerpoint_sweep_eval engine.plan scans_dir out.jsonl SWEEPS [MAX_SPAN_S] [gpu|cpu]
+// Usage: centerpoint_sweep_eval engine.plan scans_dir out.jsonl SWEEPS [MAX_SPAN_S] [gpu|cpu] [FORWARD_SHIFT_M] [shifted|true|COMPRESS_FROM_M]
 //   gpu (default): sweeps kept on the GPU and merged + grouped by pillar there (infer_sweeps);
 //   cpu: the earlier path, merged on the CPU (SweepAccumulator::build) and grouped by pillar on the CPU.
+//   FORWARD_SHIFT_M: the detection window moved ahead (CenterPointConfig::forward_shift, default 0); shifted
+//   (default): the network sees the scene moved back, true: true coordinates in the pillar features, a number: true
+//   coordinates with the forward-coordinate feature compressed from that many metres ahead.
 //
 // scans_dir/scans.csv (from tools/extract_lidar_sweeps.py) lists, per scan: index, scan start
 // and end (ns), the os_sensor pose in the map at scan end (x y z qx qy qz qw), pose_ok and the
@@ -35,8 +38,9 @@ std::vector<PointXYZI> load(const std::string &path) {
 
 int main(int argc, char **argv) {
   try {
-    if (argc < 5 || argc > 7)
-      throw std::runtime_error("Usage: centerpoint_sweep_eval engine.plan scans_dir out.jsonl SWEEPS [MAX_SPAN_S] [gpu|cpu]");
+    if (argc < 5 || argc > 9)
+      throw std::runtime_error("Usage: centerpoint_sweep_eval engine.plan scans_dir out.jsonl SWEEPS [MAX_SPAN_S] [gpu|cpu] "
+                               "[FORWARD_SHIFT_M] [shifted|true|COMPRESS_FROM_M]");
     const std::string dir = argv[2];
     const auto sweeps = static_cast<std::size_t>(std::stoul(argv[4]));
     const double span = argc > 5 ? std::stod(argv[5]) : 0.5;
@@ -44,6 +48,10 @@ int main(int argc, char **argv) {
     CenterPointConfig config;
     config.engine_path = argv[1];
     config.score_threshold = 0.1f;  // keep everything; thresholds are applied in the analysis
+    config.forward_shift = argc > 7 ? std::stof(argv[7]) : 0.0f;
+    const std::string mode = argc > 8 ? argv[8] : "shifted";
+    config.shift_features = mode == "shifted";
+    config.compress_from = mode == "shifted" || mode == "true" ? 0.0f : std::stof(mode);
     CenterPointDetector detector(config);
     SweepAccumulator accumulator(sweeps, span);
     std::ifstream index(dir + "/scans.csv");

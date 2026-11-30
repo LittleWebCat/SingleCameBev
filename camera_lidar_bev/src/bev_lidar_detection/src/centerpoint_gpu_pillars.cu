@@ -11,7 +11,7 @@ constexpr float voxel = 0.2f, range_min_xy = -51.2f;
 // One sweep (os_sensor points of that sweep) -> the newest sweep's frame -> nuScenes model frame,
 // its pillar cell, and its rank inside the cell (atomic count = the slot after the scan).
 __global__ void transform_kernel(const float4 *__restrict__ in, int n, SweepTransform tf, float age, float z_offset,
-                                 float intensity_scale, float4 *__restrict__ model, float *__restrict__ ages,
+                                 float intensity_scale, float y_shift, float grid_min_y, float4 *__restrict__ model, float *__restrict__ ages,
                                  int *__restrict__ cell, int *__restrict__ rank, int *__restrict__ counts) {
   const int i = blockIdx.x * blockDim.x + threadIdx.x;
   if (i >= n) return;
@@ -23,9 +23,9 @@ __global__ void transform_kernel(const float4 *__restrict__ in, int n, SweepTran
     const float sy = tf.m[4] * p.x + tf.m[5] * p.y + tf.m[6] * p.z + tf.m[7];
     const float sz = tf.m[8] * p.x + tf.m[9] * p.y + tf.m[10] * p.z + tf.m[11];
     // os_sensor (x fwd, y left) -> nuScenes LIDAR_TOP (x right, y fwd).
-    q = make_float4(-sy, sx, sz + z_offset, p.w * intensity_scale);
+    q = make_float4(-sy, sx - y_shift, sz + z_offset, p.w * intensity_scale);
     const int cx = static_cast<int>(floorf((q.x - range_min_xy) / voxel));
-    const int cy = static_cast<int>(floorf((q.y - range_min_xy) / voxel));
+    const int cy = static_cast<int>(floorf((q.y - grid_min_y) / voxel));
     if (cx >= 0 && cx < grid && cy >= 0 && cy < grid) {
       c = cy * grid + cx;
       r = atomicAdd(&counts[c], 1);
@@ -96,8 +96,8 @@ cudaError_t GpuPillarizer::allocate(std::size_t max_points) {
   return cudaMalloc(&temp_, temp_bytes_);
 }
 
-cudaError_t GpuPillarizer::run(const std::vector<GpuSweep> &sweeps, float z_offset, float intensity_scale,
-                               float4 *points, float *ages, int *offsets, int *flat, int &pillars, int &accepted,
+cudaError_t GpuPillarizer::run(const std::vector<GpuSweep> &sweeps, float z_offset, float intensity_scale, float y_shift,
+                               float grid_min_y, float4 *points, float *ages, int *offsets, int *flat, int &pillars, int &accepted,
                                cudaStream_t stream) {
   std::size_t n = 0;
   for (const auto &s : sweeps) n += s.n;
@@ -107,7 +107,7 @@ cudaError_t GpuPillarizer::run(const std::vector<GpuSweep> &sweeps, float z_offs
   std::size_t base = 0;
   for (const auto &s : sweeps) {
     if (s.n) {
-      transform_kernel<<<(s.n + 255) / 256, 256, 0, stream>>>(s.points, s.n, s.tf, s.age, z_offset, intensity_scale,
+      transform_kernel<<<(s.n + 255) / 256, 256, 0, stream>>>(s.points, s.n, s.tf, s.age, z_offset, intensity_scale, y_shift, grid_min_y,
                                                              model_ + base, ages_ + base, cell_ + base, rank_ + base, counts_);
       if ((e = cudaGetLastError())) return e;
     }

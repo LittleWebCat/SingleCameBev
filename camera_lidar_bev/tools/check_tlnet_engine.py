@@ -84,7 +84,7 @@ def main():
     parser.add_argument('--topic')
     parser.add_argument('--frames', type=int, default=40)
     parser.add_argument('--every-s', type=float, default=0.5)
-    parser.add_argument('--onnx', type=Path, default=ROOT.parent / 'models/tlnet/tlnet_n_all3.onnx')
+    parser.add_argument('--onnx', type=Path, default=ROOT.parent / 'models/tlnet/tlnet_n_all3y.onnx')
     parser.add_argument('--engine', type=Path, default=default_engine())
     parser.add_argument('--save', type=Path)
     args = parser.parse_args()

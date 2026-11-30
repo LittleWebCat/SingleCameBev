@@ -20,6 +20,15 @@ struct CenterPointConfig {
   float z_offset = 0.0f;
   // Model intensity = PointXYZI::intensity * intensity_scale (nuScenes uses 0..255).
   float intensity_scale = 255.0f;
+  // The 102.4 m detection window moved this far ahead (os_sensor x), at the same cost: 19.2 covers -32..70.4 m
+  // instead of -51.2..51.2 m (keep it a multiple of 1.6 m, the backbone's coarsest stride, or every box changes).
+  // shift_features: the network sees the scene moved back by forward_shift (its coordinate features stay in the
+  // trained +-51.2 m); false: true coordinates. compress_from_m (with true coordinates, 0 = off): beyond this far
+  // ahead only the absolute forward-coordinate feature is compressed so the window's far edge reads 51.2 m; boxes
+  // nearer than about compress_from_m stay the same as without it.
+  float forward_shift = 0.0f;
+  bool shift_features = false;
+  float compress_from = 0.0f;
 };
 
 // One accumulated sweep for CenterPointDetector::infer_sweeps: its points in its own os_sensor frame, a key that
@@ -32,7 +41,7 @@ struct SweepRef {
   float age;
 };
 
-// OpenPCDet CenterPoint-PointPillar, nuScenes weights: 360 degrees, +-51.2 m, 10 classes.
+// OpenPCDet CenterPoint-PointPillar, nuScenes weights: 360 degrees, +-51.2 m (or moved ahead, forward_shift), 10 classes.
 // Points are grouped by pillar on the CPU (infer) or the GPU (infer_sweeps), a CUDA kernel computes the exact
 // dynamic-pillar features into the BEV canvas, TensorRT runs backbone + heads, and the CPU decodes boxes.
 class CenterPointDetector final : public ObjectDetector {

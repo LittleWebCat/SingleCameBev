@@ -1,0 +1,47 @@
+{
+ "backend": "torch_rpn-fp16",
+ "device": "NVIDIA GeForce RTX 4080 SUPER",
+ "torch": "2.11.0+cu126",
+ "scans": 20,
+ "passes": 5,
+ "latency_ms": {
+  "input": {
+   "median": 1.0429944995848928,
+   "p90": 1.0560636008449364
+  },
+  "voxelize": {
+   "median": 0.8161784971889574,
+   "p90": 0.8241721006925218
+  },
+  "pfn": {
+   "median": 4.118292501516407,
+   "p90": 5.756862700945931
+  },
+  "scatter": {
+   "median": 0.4500030008784961,
+   "p90": 0.4571209989080671
+  },
+  "rpn": {
+   "median": 7.27021400234662,
+   "p90": 7.28642880130792
+  },
+  "decode": {
+   "median": 2.729444000578951,
+   "p90": 2.7863446943229064
+  }
+ },
+ "total_ms": {
+  "median": 16.410261501732748,
+  "p90": 18.065027699776692
+ },
+ "check": {
+  "ref_boxes": 1194,
+  "found": 1186,
+  "ref_boxes_confident": 184,
+  "found_confident": 184,
+  "new_confident": 0,
+  "score_diff_median": 0.0003999999999999837,
+  "score_diff_max": 0.003599999999999992,
+  "centre_diff_max_m": 0.005385580081008984
+ }
+}

@@ -44,6 +44,14 @@ class PlannerConfig:
     left_turn_margin_m: float = 2.0  # waiting point: front bumper this far before the first crossing
     left_turn_clear_s: float = 1.0  # once waiting, the oncoming lanes must stay clear this long before turning
     left_turn_extra_s: float = 2.0  # gap margin on top of the time this car needs to clear the far crossing
+    # time to clear (2026-11-29): from a standstill, accelerating at max_accel_mps2 to the turn's speed, after
+    # left_turn_start_s (jerk-limited start + latency); was a flat 2 m/s + 1.5 s: 12 s 10 m before the crossing
+    # (it waited for a truck 42 m away that was stopping), now 9.5 s there and 6.6 s at the waiting point
+    left_turn_start_s: float = 1.0
+    # an oncoming vehicle within 50 m braking (>= left_turn_brake_mps2 over the last 1-1.5 s, and >= 1 m/s slower) hard
+    # enough to stop at least left_turn_stop_margin_m before the crossing does not block: it is stopping / giving way
+    left_turn_brake_mps2: float = 0.5
+    left_turn_stop_margin_m: float = 5.0
     # Pass around small objects that do not move (cones; the detector often calls them 'person'), instead of stopping.
     # Only with the HD map's kerbs known (road_room), the object still >= nudge_still_s and never seen moving, the car's
     # side >= nudge_clearance_m from it, inside the kerbs, no oncoming vehicle when moving left, at <= nudge_speed_mps;
@@ -72,9 +80,11 @@ class PlannerConfig:
     conflict_horizon_s: float = 4.0  # predicted paths of moving objects checked this far for entering the lane
     conflict_persist_s: float = 0.4  # pedestrians / cyclists: the predicted entry must hold this long (vehicles 0.1 s)
     yellow_max_decel_mps2: float = 3.0  # on yellow: stop if this braking is enough, else go through (latched per yellow)
-    unknown_light: str = 'go'  # a signal not seen recently: 'go' (map only) or 'stop' (treat as red within light_zone_m)
+    unknown_light: str = 'stop'  # a signal not seen recently: 'go' (map only) or 'stop' (treat as red within light_zone_m)
     light_zone_m: float = 30.0  # 'stop' policy: an unknown signal closer than this is a stop target
     light_hold_s: float = 2.0  # keep the last accepted colour this long without new observations
+    light_green_carry_m: float = 10.0  # a green accepted in the last light_green_carry_s is kept closer than this when
+    light_green_carry_s: float = 8.0  #   the light is out of view (unknown), instead of the unknown_light policy
     # Clutter the driver drives through (compare_drive_vs_plan 2026-11-29, three loops, route 420-440 / 660-740 m):
     # small objects (people, bikes, cones, barriers) whose box floats above the road (tree canopy over the lane: box
     # bottom ~0.65 m up; people and cars stand at ~0) and still ones on fixed structure of the prior map at the edge.
@@ -509,6 +519,7 @@ class RoutePlanner:
                 if best != sig['state']:
                     sig['yellow_go'] = None
                 sig['state'], sig['accepted_t'] = best, t
+                sig['last_colour'] = best
             elif sig['accepted_t'] is None or t - sig['accepted_t'] > cfg.light_hold_s:
                 sig['state'] = 'unknown'
             to_go = sig['stop_s'] - s_ego
@@ -522,11 +533,31 @@ class RoutePlanner:
                     sig['yellow_go'] = v_ego * v_ego / (2 * max(to_go, 0.1)) > cfg.yellow_max_decel_mps2 and to_go > -1.0
                 sig['target'] = not sig['yellow_go']
             elif sig['state'] == 'unknown':
-                sig['target'] = cfg.unknown_light == 'stop' and to_go < cfg.light_zone_m
+                # the camera loses an overhead light in the last metres before the line: a green seen there stands
+                # (else, with 'stop', the car would brake at the line after a green; 18:59 drive, signal 2)
+                recent_green = (sig.get('last_colour') == 'green' and sig['accepted_t'] is not None
+                                and t - sig['accepted_t'] <= cfg.light_green_carry_s and to_go < cfg.light_green_carry_m)
+                sig['target'] = cfg.unknown_light == 'stop' and to_go < cfg.light_zone_m and not recent_green
             else:
                 sig['target'] = False
 
-    def update_left_turns(self, s_ego, now):
+    def left_turn_clear_time(self, s_from, s_to, v0):
+        """Seconds to drive from s_from to s_to (front bumper) starting at v0: left_turn_start_s, then accelerating at
+        max_accel_mps2 to the slowest road speed on the way (the turn; at least 2 m/s)."""
+        cfg = self.cfg
+        dist = max(s_to - s_from, 0.0)
+        grid = np.linspace(s_from, max(s_to, s_from + 0.1), 12)
+        v_max = max(float(np.min(road_speed(cfg, self.route.at(np.clip(grid - cfg.lidar_to_front_m, 0.0,
+                                                                            self.route.length))[4]))), 2.0)
+        v0, a = min(max(v0, 0.0), v_max), max(cfg.max_accel_mps2, 0.1)
+        d_acc = (v_max * v_max - v0 * v0) / (2 * a)
+        if dist <= d_acc:
+            t = (math.sqrt(v0 * v0 + 2 * a * dist) - v0) / a
+        else:
+            t = (v_max - v0) / a + (dist - d_acc) / v_max
+        return cfg.left_turn_start_s + t
+
+    def update_left_turns(self, s_ego, now, v_ego=0.0):
         """Yield on a left turn while an oncoming vehicle will reach its crossing within left_turn_gap_s, or is
         stopped in / next to it. Uses the tracked objects (track_objects); committed once the front of the car is past
         the waiting point, so it never stops in the oncoming lane."""
@@ -535,13 +566,13 @@ class RoutePlanner:
                                                     and tr.group == 'vehicle']
         ego_len = cfg.lidar_to_front_m + 2.2  # LiDAR to rear bumper about 2.1 m (LEAF 4.48 m)
         for lt in self.left_turns:
-            # gap this car needs: drive from here past the far crossing with its whole length at turn speed (from a
-            # standstill about 1.5 s more), plus a margin
+            # gap this car needs: from here (at its speed) until its rear is 1 m past the far crossing, plus a margin
             far = max(c['s_c'] for c in lt['crossings'])
-            v_turn = max(cfg.turn_speed_mps if cfg.turn_speed_mps > 0 else 2.0, 1.0)  # 2.0: from the wait, accelerating
-            need = (far + ego_len + 1.0 - (s_ego + cfg.lidar_to_front_m)) / v_turn + 1.5 + cfg.left_turn_extra_s
-            gap_s = max(cfg.left_turn_gap_s, need)
             front = s_ego + cfg.lidar_to_front_m
+            # from a standstill even when rolling: counting on the current speed decided 'go' late, then the car
+            # slowed for the turn and had to yield past the waiting point (simulation, 2026-11-29: 1.35 s gap)
+            need = self.left_turn_clear_time(front, far + ego_len + 1.0, 0.0) + cfg.left_turn_extra_s
+            gap_s = max(cfg.left_turn_gap_s, need)
             if not (lt['wait_s'] - 60 < s_ego and front < lt['wait_s'] + cfg.lidar_to_front_m + 0.5):
                 lt['state'], lt['reason'] = 'clear', None  # far away, or committed / through
                 continue
@@ -562,7 +593,19 @@ class RoutePlanner:
                     along = float(vel @ seg) / max(float(np.linalg.norm(seg)), 1e-6)
                     if speed > 1.0 and along < 0.5 * speed:
                         continue  # moving, but not along this lane
+                    hist = [h for h in getattr(tr, 'lane_speed', []) if now - h[0] <= 1.5 and h[2] == c['lane']]
+                    hist.append((now, along, c['lane']))
+                    tr.lane_speed = hist
                     tta = (c['d_c'] - d) / max(along, 0.1)
+                    if (along > 0.3 and c['d_c'] - 50.0 < d < c['d_c'] - 3.0 and len(hist) >= 8
+                            and hist[-1][0] - hist[0][0] >= 1.0):
+                        ht = np.array([h[0] for h in hist]); hv = np.array([h[1] for h in hist])
+                        brake = -float(np.polyfit(ht - ht[0], hv, 1)[0])  # m/s^2, from its speed along the lane
+                        k = max(len(hv) // 4, 1)
+                        drop = float(np.mean(hv[:k]) - np.mean(hv[-k:]))  # really slower now, not velocity noise
+                        if brake >= cfg.left_turn_brake_mps2 and drop >= 1.0 and \
+                                d + along * along / (2 * brake) < c['d_c'] - cfg.left_turn_stop_margin_m:
+                            continue  # braking to stop well before the crossing: giving way
                     if (speed < 1.0 and c['d_c'] - d < 12.0) or tta < gap_s or d > c['d_c'] - 3.0:
                         blocking = (tr.cls, round(max(tta, 0.0), 1), round(c['d_c'] - d, 1))
                         break

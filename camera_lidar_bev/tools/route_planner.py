@@ -13,8 +13,8 @@ measured state:
     traffic lights (planner_core.load_signals: per signalized intersection, the kept lights over the lane the route
     uses): live colours per signal from /camera_lidar_bev/traffic_lights/mapped (tools/traffic_light_mapper.py, started
     by tools/run_traffic_lights.sh); stop on red, on yellow if --yellow-max-decel-mps2 is enough; a colour counts after
-    2 alike readings in 0.5 s and is held 2 s; a signal not seen is ignored with --unknown-light go (default) or a stop
-    within 30 m with stop (tested in tools/simulate_planner.py light_* scenarios);
+    2 alike readings in 0.5 s and is held 2 s; a signal not seen is a stop within 30 m with --unknown-light stop (default since
+    2026-11-29) or ignored with go (tested in tools/simulate_planner.py light_* scenarios);
   * front vehicle: CenterPoint objects (/camera_lidar_bev/lidar_detections_3d), tracked (constant-velocity
     Kalman filter, kept through dropouts of up to 1 s, confirmed in consecutive frames), inside the lane corridor
     ahead; IDM car following with a standstill gap and a time gap, the lead speed from its track; moving objects
@@ -151,7 +151,7 @@ def main():
     parser.add_argument('--no-track-objects', dest='track_objects', action='store_false',
                         help='first version: raw detections, no tracking or crossing checks')
     parser.add_argument('--conflict-horizon-s', type=float, default=4.0, help='predicted paths checked for entering the lane')
-    parser.add_argument('--unknown-light', choices=('go', 'stop'), default='go',
+    parser.add_argument('--unknown-light', choices=('go', 'stop'), default='stop',
                         help='a traffic light not seen recently: go (ignore it) or stop (treat as red within 30 m)')
     parser.add_argument('--yellow-max-decel-mps2', type=float, default=3.0, help='on yellow, stop if this braking is enough')
     parser.add_argument('--out', type=Path, help='default: data/drive_<UTC>')
@@ -364,7 +364,7 @@ def main():
         core.update_stops(s_ego, v_meas, t)
         core.update_signals(s_ego, v_meas, t)  # colours from on_lights; 'unknown' when none came recently
         lead = lead_vehicle(t, rot, pos, s_ego, v_meas)
-        core.update_left_turns(s_ego, t)
+        core.update_left_turns(s_ego, t, v_meas)
         p = core.plan(s_ego, lateral, v0, lead)
         state['last_plan'] = (t, p['t'], p['v'])
         stop_s, stop_kind, stop_id = p['stop']

@@ -20,7 +20,8 @@ constexpr int warps_per_block = 8;
 
 __global__ void vfe_kernel(const float4 *__restrict__ points, const float *__restrict__ ages,
                            const int *__restrict__ offsets, const int *__restrict__ flat, int pillars,
-                           const float *__restrict__ weights, float *__restrict__ canvas) {
+                           const float *__restrict__ weights, float *__restrict__ canvas, float grid_min_y,
+                           float y_knee, float y_scale) {
   __shared__ float wa[32 * 11], sa[32], ta[32], w2t[64 * 64], sb[64], tb[64];
   for (int i = threadIdx.x; i < 32 * 11; i += blockDim.x) wa[i] = weights[w1 + i];
   for (int i = threadIdx.x; i < 64 * 64; i += blockDim.x) w2t[(i % 64) * 64 + i / 64] = weights[w2 + i];  // [k][o]
@@ -35,7 +36,7 @@ __global__ void vfe_kernel(const float4 *__restrict__ points, const float *__res
   for (int p = blockIdx.x * warps_per_block + warp; p < pillars; p += gridDim.x * warps_per_block) {
     const int begin = offsets[p], end = offsets[p + 1], cell = flat[p];
     const float cx = (cell % grid_x) * voxel + voxel / 2 + range_min_xy;
-    const float cy = (cell / grid_x) * voxel + voxel / 2 + range_min_xy;
+    const float cy = (cell / grid_x) * voxel + voxel / 2 + grid_min_y;
     float mx = 0, my = 0, mz = 0;
     for (int i = begin + lane; i < end; i += 32) { mx += points[i].x; my += points[i].y; mz += points[i].z; }
     for (int o = 16; o > 0; o >>= 1) {
@@ -48,7 +49,8 @@ __global__ void vfe_kernel(const float4 *__restrict__ points, const float *__res
     const auto layer1 = [&](int i) {  // this lane's layer-1 channel for point i
       const float4 q = points[i];
       const float age = ages ? ages[i] : 0.0f;  // sweep time lag (s); 0 for a single sweep
-      const float f[11] = {q.x, q.y, q.z, q.w, age, q.x - mx, q.y - my, q.z - mz,
+      const float ya = q.y > y_knee ? y_knee + (q.y - y_knee) * y_scale : q.y;  // absolute y, compressed far ahead
+      const float f[11] = {q.x, ya, q.z, q.w, age, q.x - mx, q.y - my, q.z - mz,
                            q.x - cx, q.y - cy, q.z - z_center};
       float acc = 0;
 #pragma unroll
@@ -89,11 +91,12 @@ __global__ void clear_kernel(const int *__restrict__ flat, int pillars, float *_
 }  // namespace
 
 cudaError_t launch_centerpoint_vfe(const float4 *points, const float *ages, const int *offsets, const int *flat,
-                                   int pillars, const float *weights, float *canvas, cudaStream_t stream) {
+                                   int pillars, const float *weights, float *canvas, float grid_min_y, float y_knee,
+                                   float y_scale, cudaStream_t stream) {
   if (pillars <= 0) return cudaSuccess;
   const int needed = (pillars + warps_per_block - 1) / warps_per_block;
   const int blocks = needed < 65535 ? needed : 65535;
-  vfe_kernel<<<blocks, 32 * warps_per_block, 0, stream>>>(points, ages, offsets, flat, pillars, weights, canvas);
+  vfe_kernel<<<blocks, 32 * warps_per_block, 0, stream>>>(points, ages, offsets, flat, pillars, weights, canvas, grid_min_y, y_knee, y_scale);
   return cudaGetLastError();
 }
 

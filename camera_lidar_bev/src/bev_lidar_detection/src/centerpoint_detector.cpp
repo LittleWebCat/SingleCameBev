@@ -116,7 +116,8 @@ class CenterPointDetector::Impl {
   explicit Impl(const CenterPointConfig &c) : config_(c) {
     if (!std::isfinite(c.score_threshold) || c.score_threshold < score_floor || c.score_threshold >= 1 ||
         c.max_output == 0 || !std::isfinite(c.z_offset) || std::abs(c.z_offset) > 3 ||
-        !std::isfinite(c.intensity_scale) || c.intensity_scale <= 0)
+        !std::isfinite(c.intensity_scale) || c.intensity_scale <= 0 || !std::isfinite(c.forward_shift) ||
+        std::abs(c.forward_shift) > 40 || !std::isfinite(c.compress_from) || c.compress_from < 0)
       throw std::invalid_argument("Invalid CenterPoint configuration");
     std::ifstream f(c.engine_path, std::ios::binary);
     if (!f) throw std::runtime_error("Cannot open CenterPoint engine " + c.engine_path);
@@ -200,7 +201,7 @@ class CenterPointDetector::Impl {
       gpu.push_back(g);
     }
     int pillars = 0, accepted = 0;
-    check(gpu_pillars_.run(gpu, config_.z_offset, config_.intensity_scale, d_points_.ptr, d_ages_.ptr, d_offsets_.ptr,
+    check(gpu_pillars_.run(gpu, config_.z_offset, config_.intensity_scale, y_shift_, grid_min_y_, d_points_.ptr, d_ages_.ptr, d_offsets_.ptr,
                            d_flat_index_.ptr, pillars, accepted, stream_), "GPU pillars");
     stats_.accepted_points = static_cast<std::size_t>(accepted);
     stats_.input_pillars = stats_.accepted_pillars = static_cast<std::size_t>(pillars);
@@ -297,9 +298,9 @@ class CenterPointDetector::Impl {
       const auto &p = points[n];
       if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) || !std::isfinite(p.intensity)) continue;
       // os_sensor (x fwd, y left) -> nuScenes LIDAR_TOP (x right, y fwd).
-      const float x = -p.y, y = p.x, z = p.z + config_.z_offset;
+      const float x = -p.y, y = p.x - y_shift_, z = p.z + config_.z_offset;
       const int cx = static_cast<int>(std::floor((x - range_min_x) / voxel_x));
-      const int cy = static_cast<int>(std::floor((y - range_min_y) / voxel_y));
+      const int cy = static_cast<int>(std::floor((y - grid_min_y_) / voxel_y));
       if (cx < 0 || cx >= grid || cy < 0 || cy >= grid) continue;
       const int flat = cy * grid + cx;
       std::int32_t &id = cell_[flat];
@@ -349,7 +350,7 @@ class CenterPointDetector::Impl {
   void run_device(std::size_t pillars) {
     const int p = static_cast<int>(pillars);
     check(launch_centerpoint_vfe(d_points_.ptr, ages_used_ ? d_ages_.ptr : nullptr, d_offsets_.ptr, d_flat_index_.ptr, p, d_weights_.ptr,
-                                 d_canvas_.ptr, stream_), "CenterPoint VFE");
+                                 d_canvas_.ptr, grid_min_y_, y_knee_, y_scale_, stream_), "CenterPoint VFE");
     if (!context_->enqueueV3(stream_)) throw std::runtime_error("CenterPoint TensorRT enqueue failed");
     check(cudaMemcpyAsync(heatmap_.ptr, d_heatmap_.ptr, num_classes * feature_pixels * sizeof(float),
                           cudaMemcpyDeviceToHost, stream_), "heatmap download");
@@ -385,9 +386,10 @@ class CenterPointDetector::Impl {
       for (const auto &k : candidates) {
         const int px = k.pixel;
         const float x = ((px % feature_size) + at(0, px)) * feature_stride * voxel_x + range_min_x;
-        const float y = ((px / feature_size) + at(1, px)) * feature_stride * voxel_y + range_min_y;
+        const float y = ((px / feature_size) + at(1, px)) * feature_stride * voxel_y + grid_min_y_;
         const float z = at(2, px);
-        if (!(std::abs(x) <= center_limit && std::abs(y) <= center_limit && std::abs(z) <= center_limit_z)) continue;
+        if (!(std::abs(x) <= center_limit && std::abs(y - (grid_min_y_ - range_min_y)) <= center_limit &&
+              std::abs(z) <= center_limit_z)) continue;
         const auto size = [&](int ch) { return std::exp(std::min(at(ch, px), 10.0f)); };
         Box3D b{x, y, z, size(3), size(4), size(5), std::atan2(at(7, px), at(6, px)), k.score, k.cls};
         if (std::isfinite(b.size_x) && std::isfinite(b.size_y) && std::isfinite(b.size_z) && std::isfinite(b.yaw))
@@ -408,8 +410,8 @@ class CenterPointDetector::Impl {
         }
         const auto &b = boxes[i];
         if (b.score < config_.score_threshold) continue;
-        // Back to os_sensor: x = y_model, y = -x_model, yaw - 90 degrees.
-        out.push_back({b.y, -b.x, b.z - config_.z_offset, b.size_x, b.size_y, b.size_z,
+        // Back to os_sensor: x = y_model (+ the window shift the network saw), y = -x_model, yaw - 90 degrees.
+        out.push_back({b.y + y_shift_, -b.x, b.z - config_.z_offset, b.size_x, b.size_y, b.size_z,
                        static_cast<float>(std::remainder(b.yaw - pi / 2, 2 * pi)), b.score, b.class_id});
       }
     }
@@ -419,6 +421,16 @@ class CenterPointDetector::Impl {
   }
 
   CenterPointConfig config_;
+  // Moved window: y_shift_ is taken off the model y before the network (shift_features), grid_min_y_ is the model y
+  // of the canvas' first row; together they put the window at forward_shift - 51.2 .. forward_shift + 51.2 m.
+  const float y_shift_ = config_.shift_features ? config_.forward_shift : 0.0f;
+  const float grid_min_y_ = range_min_y + config_.forward_shift - y_shift_;
+  // Absolute-y feature compression (true coordinates only): compress_from .. far edge -> compress_from .. 51.2 m.
+  const bool compress_ = !config_.shift_features && config_.compress_from > 0 && config_.forward_shift > 0 &&
+                         config_.compress_from < -range_min_y;
+  const float y_knee_ = compress_ ? config_.compress_from : 1e9f;
+  const float y_scale_ = compress_ ? (-range_min_y - config_.compress_from) /
+                                         (-range_min_y + config_.forward_shift - config_.compress_from) : 1.0f;
   Logger logger_;
   std::unique_ptr<nvinfer1::IRuntime, Deleter> runtime_;
   std::unique_ptr<nvinfer1::ICudaEngine, Deleter> engine_;

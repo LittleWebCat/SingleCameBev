@@ -90,7 +90,7 @@ car through the localization TF. `--layers` picks layers (`lane_boundary` is off
 
 ## CenterPoint 3D detection
 
-`model:=centerpoint` runs CenterPoint-PointPillar (OpenPCDet, nuScenes weights, 10 classes, +-51.2 m) from
+`model:=centerpoint` runs CenterPoint-PointPillar (OpenPCDet, nuScenes weights, 10 classes) from
 raw Ouster scans in native C++/TensorRT FP16 ([configuration](../config/perception/lidar_centerpoint_detector.yaml)).
 It merges the last **3 sweeps** with the nuScenes time-lag feature, placing older sweeps with localization
 poses; the newest sweep's rotation comes from the Ouster gyro (bias estimated online) because localization
@@ -103,6 +103,103 @@ median. Ouster-domain accuracy, distant recall and size/yaw accuracy remain unva
 
 The model also regresses a per-box velocity (`vx, vy`, channels 8-9 of the head), which the detector
 currently ignores; see [prediction](#what-limits-prediction-and-next-steps).
+
+### Detection window: -32 to 70 m ahead
+
+The model was trained on a 102.4 m square around the sensor (+-51.2 m). The detector now moves that window
+**19.2 m forward**: **-32 to 70.4 m ahead**, +-51.2 m to the sides. It uses the same 512 x 512 pillar grid, so it
+costs the same (about 11-17 ms per scan).
+- **Fall back:** `bash tools/run_bev_3d.sh --lidar-window centered` (or `window:=centered` on the launch file)
+  gives back +-51.2 m.
+- **Settings:** in the [configuration](../config/perception/lidar_centerpoint_detector.yaml), `forward_shift_m`
+  19.2, `shift_features` false and `compress_from_m` 32.
+- **How the shifted grid works:**
+  - The shift is a multiple of 1.6 m, the backbone's coarsest stride. With an 18.8 m shift, 11-26 % of the boxes
+    near the car changed, even with true coordinates.
+  - Pillars keep their true coordinates, so boxes up to about 32 m are the same as with the centred window
+    (5,688 of 5,699 vehicles and people from -10 to 30 m on the 2026-10-10 drive).
+  - Only the forward-coordinate input feature is compressed beyond 32 m, so the window's far edge reads 51.2 m as
+    in training. Without this compression, far recall drops by about a third.
+
+[Offline on the 2026-10-10 drive](../evaluation/centerpoint_front_window_001.txt) (1,680 scans, 3 sweeps, vehicles
+within 30 m to the side; no ground truth). Far boxes are checked against the centred model once the car is 10-40 m
+from the same place:
+
+| Window | Found at 51-60 / 60-70 m | Confirmed 51-60 / 60-70 m | Boxes at 0-30 m |
+|---|---|---|---|
+| Centred +-51.2 m | — | — | — |
+| **Moved, compressed (default)** | 56 % / 46 % | 61 % / 52 % | same as centred |
+| Moved, true coordinates | 41 % / 31 % | 52 % / 43 % | same as centred |
+| Scene moved back | 61 % / 50 % | 65 % / 54 % | about 40 % change |
+
+- **Found:** in what share of scans a vehicle that was later seen close up was detected at that range.
+- **Confirmed:** what share of the far boxes the centred model confirms close up. At 30-51 m both rise slightly:
+  found 67 % to 71 %, confirmed 73 % to 75 %.
+- Behind the car the window now ends at 32 m instead of 51 m.
+
+### Fine-tuned CenterPoint (option)
+
+`bash tools/run_bev_3d.sh --detector centerpoint_ft` runs CenterPoint-PointPillars fine-tuned on this rig instead of
+the model above. The weights come from the 2026-11-25 drive and are averaged 50/50 with the nuScenes weights
+(`models/centerpoint_pillar_ft`, README there).
+- **Model:** +-76.8 m in every direction, 10 sweeps (0.5 s), nuScenes classes, score threshold 0.5.
+- **Node:** [`tools/centerpoint_ft_detector.py`](../tools/centerpoint_ft_detector.py), with TensorRT engines built once
+  on first use. It publishes the same topic as the C++ detector, so only one of the two may run.
+- **Road heights:** the model was trained on point heights above the local road. Live, these come from the saved map's
+  road-height grid ([`tools/build_ground_grid.py`](../tools/build_ground_grid.py), `MAP/ground_z_enu.npz`, built by
+  `run_bev_3d.sh` if missing) and the localization pose.
+
+On the package's sample clip (184 confident reference boxes):
+
+| Road heights | Found | Extra |
+|---|---|---|
+| The clip's own | 183 | — |
+| This map's grid | 162 | 8 |
+| Map grid, pose one scan late (as in the car) | 155 | 14 |
+| None (raw z) | 139 | 14 |
+
+- **Speed at 20 Hz on the Thor:** 15 ms from receiving a scan to its boxes (p95 17), with the clocks locked by
+  `sudo jetson_clocks`; 41-43 ms before the changes below.
+  - **Clocks:** by default the CPU cores mostly run at 972 MHz of 2.6 GHz and the GPU clock varies. Locked, they
+    took 27-30 ms down to 19 ms. `jetson_clocks` lasts until the next reboot.
+  - **Parsing on the GPU:** the cloud's bytes are copied once (CPU and GPU share the Thor's memory), and a Triton
+    kernel unpacks the fields and drops invalid and own-car points. It gives the same points as the CPU parser and
+    takes 0.6 instead of 5.5 ms for a 131k-point cloud. The CPU parser remains for other layouts and `--no-triton`.
+  - **Triton kernels** ([`tools/centerpoint_ft_kernels.py`](../tools/centerpoint_ft_kernels.py)):
+    - The input points and pillars, bit-identical to the package's PyTorch code, take 2.7 instead of 9 ms.
+    - The pillar encoder and the scatter into the bird's-eye-view canvas run in one pass in registers: 1.5 instead
+      of 14 ms. The TensorRT encoder wrote a ~370 MB intermediate through the Thor's shared CPU/GPU memory.
+  - **Canvas layout:** FP16 channel-last, the 2D network's own input layout (engine `rpn_fp16_hwc8.engine`, built
+    once in ~5 min). Each pillar is one 128-byte write and the engine no longer reformats its input: 6.2 instead of
+    7.5 ms.
+  - **Priority:** the detector runs on the GPU's highest-priority stream.
+  - **Accuracy:** on the 2026-10-10 drive 99.9 % of the boxes are within 1 cm of the TensorRT encoder's.
+  - **Fallback:** `--no-triton` uses PyTorch, the TensorRT encoder and the FP32 canvas.
+  - **Live per scan:** parse and place 2, input 1, pillars 2, encoder 1, 2D network 5, decode 2 ms. The 2D
+    network is the biggest remaining part; INT8/FP8 on the tensor cores would need calibration and an accuracy check.
+- **GPU load:** `--ft-max-rate 10` runs the network on every other scan and halves its GPU use; every scan still
+  enters the sweeps.
+- **Speed with these settings:** 18 ms per scan at a 0.5 threshold. It was 37 ms before the GPU kernels, with
+  99.9 % of the boxes within 1 cm.
+
+[On the 2026-10-10 drive](../evaluation/centerpoint_ft_vs_default_001.txt) (1,680 scans; the same no-ground-truth
+checks as the window comparison above; vehicles within 30 m to the side):
+- **Setup:** 5 sweeps, because these scans are 10 Hz, keeping the trained 0.5 s span. Poses come from the map's
+  trajectory, taken to ENU for the road heights.
+- **Compared with:** the default model with its moved window.
+
+| | Detected at 30-51 / 51-60 / 60-70 m | Confirmed up close 30-51 / 51-60 / 60-70 m | In the scans before and after |
+|---|---|---|---|
+| Default (front window) | 71 / 56 / 46 % | 75 / 61 / 52 % | 54-76 % |
+| Fine-tuned, score 0.5 | 67 / 45 / 35 % | 85 / 79 / 75 % | 70-89 % |
+| Fine-tuned, score 0.3 (car; same class thresholds as the default) | 74 / 58 / 49 % | 74 / 68 / 64 % | 78-87 % |
+
+- **Same thresholds:** the fine-tuned model detects more vehicles at every range (10-30 m: 77 against 73 %). At least
+  as many of its far boxes are confirmed.
+- **Its own 0.5 threshold:** fewer but much surer boxes.
+- **Bias:** both checks use the default model's close-up boxes as the reference, which favours the default model.
+- **Behind and to the sides:** it also covers 32-77 m behind, where the front window sees nothing.
+- **Threshold:** `--ft-score 0.3` gives the score-0.3 row; the default stays at the model's 0.5.
 
 ## Stop signs, traffic lights and stop lines on the map
 
@@ -269,9 +366,24 @@ goes straight and oncoming traffic passes in its own lane. `planner_core.load_le
 lane links stop) and puts a waiting point 2 m before the first crossing. While approaching, a tracked vehicle on one of
 those lanes that will reach its crossing within the gap, is stopped within 12 m of it, or is in it (until its rear is
 7 m past) makes the plan wait there (mode `yield_left_turn`, status `left turn: wait, oncoming car 38 m from the
-crossing, 6.7 s`). The gap is at least 5 s (`left_turn_gap_s`), or the time this car needs to clear the far crossing at
-turn speed (+1.5 s from a standstill) + 2 s. The lanes must stay clear 1 s before it turns. This holds on green and on
-yellow; once the front is past the waiting point it completes the turn (never stops in the oncoming lane).
+crossing, 6.7 s`). The gap is at least 5 s (`left_turn_gap_s`), or the time this car needs until its rear is past the
+far crossing + 2 s: from a standstill, 1 s to get going (`left_turn_start_s`), then 1 m/s^2 up to the turn's speed
+(6.9 s at the waiting point of intersection 0, 9.4 s 10 m before it). An oncoming vehicle within 50 m that has been
+braking for at least 1 s (>= 0.5 m/s^2 and >= 1 m/s slower) hard enough to stop 5 m or more before the crossing does not
+block: it is stopping or turning off (`left_turn_brake_mps2`, `left_turn_stop_margin_m`). The lanes must stay clear 1 s
+before it turns. This holds on green and on yellow; once the front is past the waiting point it completes the turn
+(never stops in the oncoming lane).
+
+Until 2026-11-29 the time to clear assumed 2 m/s all the way + 1.5 s (12 s 10 m before intersection 0) and ignored
+braking: on the 18:59 drive it waited 5.5 s after the stop sign for a truck coming at 13 mph from 42 m away that was
+braking to a stop 19 m before the crossing; now 3.3 s (it lets go once the braking is clear). Counting on the car's own
+speed when rolling was tried and dropped: it decided to go late, then slowed for the turn and had to yield past the
+waiting point (1.35 s post-encroachment time in simulation). Simulated with `intersection_oncoming_stops` (the oncoming
+car brakes to a stop 6-15 m before the crossing) and `intersection_oncoming_slows_goes` (slows to 1-2 m/s 3-8 m before
+it, then goes on: a rolling stop), 150 each at 10 and 20 mph, old -> new: no new collisions, closest gaps unchanged
+(2.7 s / 4.05 s for a car that does not yield), waits 84 -> 78 and 129 -> 127 for a stopping car. One collision in
+`intersection_oncoming_stops` (seed 2122) with both: a car stopped 6 m before the crossing is cut by the corner of the
+turn, beside the route line, so not in the corridor; not fixed yet.
 
 Simulated (`--scenarios intersection_oncoming intersection_oncoming_yellow`, 60 each): an oncoming car on its HD-map lane
 that does not yield, timed to meet the ego. Green: 0 collisions in 34 crossing episodes (2 before the rule, which waited
@@ -352,14 +464,29 @@ crosses, else 1 m before the route enters the intersection: intersection 1 (ligh
 2 (#24, #25, the far-side heads 20 m off the route) at 400 m, 3 (#33) at 625 m. Rules: a colour is accepted after two
 alike in 0.5 s (one wrong frame is ignored) and held 2 s; **red** is a stop target (front bumper 0.5 m before the
 line); **yellow** stops if 3 m/s^2 is enough (`--yellow-max-decel-mps2`), else goes through, decided once per
-yellow; **green** goes; a light **not seen** is ignored (`--unknown-light go`) or a stop within 30 m (`stop`). On the
-car there is no colour input yet, so live the signals stay unknown and change nothing; the status line shows
-`light #<id> <distance> m (<state>)`.
+yellow; **green** goes; a light **not seen** is a stop within 30 m (`--unknown-light stop`, the default since
+2026-11-29), or ignored with `go`; a green accepted in the last 8 s stands within 10 m of the stop point when the
+light goes out of view there (`light_green_carry_m` / `_s`). Live colours come from `bash tools/run_traffic_lights.sh`
+(narrow front camera, TLNet, `tools/traffic_light_mapper.py`: per signal on `/camera_lidar_bev/traffic_lights/mapped`,
+read by `route_planner.py`); the status line shows `signal <id> <distance> m: <colour>`.
+
+**Light colours flickered** red / green on the 2026-11-29 drives (signal 2 read red on green in half the frames
+while pulling away): its own weak green box dropped out and the mapper took the neighbouring head's red box 130 px
+away; at 100-120 m the same ~16 px box was classified red and green in turn. The mapper now (`LightMapper`) finds
+one image offset per frame for all lights (the projections are off together by ~40 px: pose and calibration) and
+matches only within a tight window around it, ignores boxes called 'other', changes a light's colour after 3 alike
+readings, and gives no colour beyond 90 m (`--max-range-m`; from 25 mph a gentle stop needs about 60 m;
+`--legacy-matching` for the old way). Replayed on four drives with `tools/eval_light_mapping.py`: colour changes 129
+(79 that cannot be real: back within 1 s, or green -> red) -> 6 (2); a colour in 88-100 % of the frames within 60 m
+(the mapped light matched in 100 / 99 / 93 / 96 % of frames at 0-20 / 20-40 / 40-60 / 60-90 m). Check new drives with
+`/usr/bin/python3 tools/eval_light_mapping.py data/drive_<UTC> ...` (ROS sourced).
 
 `python3 tools/simulate_planner.py --scenarios light_red light_green light_yellow light_cycle light_red_queue --duration-s 45`
 simulates red then green, always green, yellow when the car is 0.5-6 s from the line, a random fixed-time cycle, and
-red with 1-3 stopped cars queued at the line. Colours are seen like the measured front camera: 88 / 34 / 20 % per
-frame at 0-20 / 20-40 / 40-60 m and 3 % wrong colour (`--light-perfect` for always right). 200 episodes per row
+red with 1-3 stopped cars queued at the line. Colours are seen like the measured front camera: 95 % per frame within
+40 m, 90 % at 40-90 m (since 2026-11-29; the table below used the earlier 88 / 34 / 20 % at 0-20 / 20-40 / 40-60 m)
+and 3 % wrong colour (`--light-perfect` for always right). With the new rates `stop` and `go` give the same results
+(0 red-light runs, 80 episodes per scenario at 10 and 20 mph): an unseen light only matters when the camera fails. 200 episodes per row
 (40 per scenario), results in `evaluation/planner_sim_lights_*.json`, example episodes in
 [planner_sim_lights.png](../evaluation/planner_sim_lights.png):
 
