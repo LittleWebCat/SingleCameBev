@@ -110,6 +110,28 @@ combined with `--no-response-checks`.
 `speed_hold_not_responding` still applies in pedal mode: the no-motion check uses the planner's
 *target* speed, not the mode-0 field, so "asking for 6 mph and not moving" still trips either way.
 
+## The firmware no longer caps throttle
+
+`OUT_SAT_ACCEL` went **0.20 → 1.00 on both DBW builds** (2026-12-01): at 0.20 the car topped out
+at ~6.5–7 mph whatever was commanded. Two consequences for this bridge:
+
+**`--max-pedal` (0.5) is now the only throttle limit in pedal mode.** The fraction goes straight
+to the DACs. It stopped being a tuning default and became safety-critical the moment the firmware
+stopped bounding it.
+
+**`PedalPI` gained a feedforward, `--ff` (0.02 pedal per m/s of target).** It is not optional. At
+steady state the error is zero, so P is zero, and the only thing sustaining the pedal is the
+integral — capped at `ki × limit`. Holding ~7 mph measurably needs ~0.20 pedal on this car while
+that cap supplied 0.05, so the loop settled well short of the command and **no amount of gain
+tuning fixes it**. The MiLa stack hit exactly this (its firmware speed loop had the same
+omission) and now runs the same term.
+
+**The speed loop closes on the car's wheel speed**, not the planner's localization estimate, when
+the board is talking — CAN `0x284` → `0x741` → `DBW.speed_mps()`. It is the car's actual speed, it
+survives localization trouble, and it is the same signal the `overspeed` trip already watches, so
+feedback and trip can no longer disagree about how fast the car is going. `/bev_dbw/bridge_status`
+reports `speed_fb` as `wheel` or `planner` so a silent fallback is visible.
+
 ## Test it without a car
 
 Both run on a laptop — no ROS, no Jetson, no ESP:

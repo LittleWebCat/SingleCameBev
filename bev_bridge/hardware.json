@@ -21,9 +21,10 @@
     "cmd_stale_ms": 500,
     "speed_feedback_timeout_ms": 300,
     "control_hz": 100,
-    "out_sat_accel": 0.2,
+    "out_sat_accel": 1.0,
     "out_sat_brake": 0.35,
     "brake_hold": 0.15,
-    "note": "Read directly from the dbw_esp_full source by the MiLa side on 2026-11-27, not reported second-hand. setpoint_slew_deg_s = SETPOINT_SLEW_DPT 3.0 deg/tick * CTRL_HZ 100. The firmware has NO overspeed trip: the e-stop / JD-VCC relay cut is the stop."
+    "note": "Read directly from the dbw_esp_full source by the MiLa side. setpoint_slew_deg_s = SETPOINT_SLEW_DPT 3.0 deg/tick * CTRL_HZ 100. The firmware has NO overspeed trip: the e-stop / JD-VCC relay cut is the stop. 2026-12-01: out_sat_accel 0.20 -> 1.00 on BOTH builds -- at 0.20 the car topped out at ~6.5-7 mph whatever was commanded. The firmware no longer bounds throttle, so --max-pedal is now the only throttle limit in pedal mode and is safety-critical rather than a tuning default.",
+    "speed_feedforward": "dbw_esp_full gained SPD_FF 0.0178 pedal per kph of target. Without it the steady-state error drove P to zero and only the integral sustained the pedal -- 0.05 of a measured ~0.20 needed at 7 mph."
   }
 }

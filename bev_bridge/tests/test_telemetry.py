@@ -403,3 +403,33 @@ class PedalModeCrossCheck(unittest.TestCase):
     def test_overspeed_still_wins(self):
         m = self.monitor(max_speed_mph=6., feedback_grace=.1)
         self.assertEqual(m.update(100., .05, 20.0, 0., 5., 0., 99., planner_mph=1.0), 'overspeed')
+
+
+class PedalFeedforward(unittest.TestCase):
+    """The term whose absence gave the MiLa stack a ~7 mph ceiling it could not tune out."""
+    def pi(self, **kw):
+        from bridge_core import PedalPI
+        return PedalPI(**kw)
+
+    def test_feedforward_carries_the_baseline_at_zero_error(self):
+        """At steady state error is 0, so P is 0. Without ff only the integral sustains the
+        pedal -- capped at ki*limit, which on this car is a fraction of what is needed."""
+        on, off = self.pi(ff=.02), self.pi(ff=0.)
+        at_speed = 2.7                                   # 6 mph, tracking perfectly
+        self.assertAlmostEqual(on.update(at_speed, at_speed, .05), .02 * at_speed, places=6)
+        self.assertEqual(off.update(at_speed, at_speed, .05), 0.0)
+
+    def test_a_commanded_stop_contributes_no_feedforward(self):
+        """ff is per m/s of TARGET, so a stop must not hold throttle against the brake."""
+        self.assertLess(self.pi(ff=.02).update(0.0, 0.0, .05), 0.0)
+
+    def test_feedforward_still_respects_the_limit(self):
+        """--max-pedal is the only throttle limit now that the firmware caps nothing."""
+        p = self.pi(ff=.5, limit=.3)
+        self.assertLessEqual(p.update(10.0, 0.0, .05), .3 + 1e-9)
+
+    def test_integral_is_not_wound_up_by_the_feedforward(self):
+        p = self.pi(ff=.02)
+        for _ in range(200):
+            p.update(2.7, 2.7, .05)                      # perfect tracking
+        self.assertLess(abs(p.integral), 1e-6, "integral must stay idle when ff already fits")

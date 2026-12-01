@@ -296,9 +296,18 @@ class ResponseMonitor:
 
 
 class PedalPI:
-    """PI for diagnostic comparison; no open-loop creep without feedback."""
-    def __init__(self, kp=.15, ki=.05, limit=.5, stop_brake=.2):
-        self.kp, self.ki, self.limit, self.stop_brake = kp, ki, limit, stop_brake
+    """Speed -> pedal. Feedforward carries the baseline; PI only corrects.
+
+    `ff` is not optional. Without it the error goes to zero at steady state, P goes to zero with
+    it, and the ONLY thing sustaining the pedal is the integral -- capped at ki*limit. On this car
+    holding ~7 mph measurably needs ~0.20 pedal while that cap supplied 0.05, so the loop settled
+    well short of the command and could not be fixed by raising gains. The MiLa stack hit exactly
+    this (its firmware speed loop had the same omission) and runs ff 0.02 on the uncapped build.
+
+    `ff` is per m/s of TARGET, so a commanded stop contributes zero and does not fight the brake.
+    """
+    def __init__(self, kp=.15, ki=.05, limit=.5, stop_brake=.2, ff=.02):
+        self.kp, self.ki, self.limit, self.stop_brake, self.ff = kp, ki, limit, stop_brake, ff
         self.integral = 0.
 
     def reset(self):
@@ -313,8 +322,9 @@ class PedalPI:
             self.reset()
             return -self.stop_brake
         error = target-feedback
+        base = self.ff*target
         candidate = max(-self.limit, min(self.limit, self.integral+self.ki*error*dt))
-        requested = self.kp*error+candidate
+        requested = base+self.kp*error+candidate
         if abs(requested) <= self.limit or requested*error < 0:
             self.integral = candidate
-        return max(-self.limit, min(self.limit, self.kp*error+self.integral))
+        return max(-self.limit, min(self.limit, base+self.kp*error+self.integral))

@@ -51,7 +51,12 @@ def parse_args(argv=None):
     parser.add_argument('--max-road-rate',type=float,default=.3)
     parser.add_argument('--kp',type=float,default=.15)
     parser.add_argument('--ki',type=float,default=.05)
+    # The firmware no longer caps throttle (OUT_SAT_ACCEL 0.20 -> 1.00, 2026-12-01), so in pedal
+    # mode this is the ONLY throttle limit and it is safety-critical, not a tuning default.
     parser.add_argument('--max-pedal',type=float,default=.5)
+    parser.add_argument('--ff',type=float,default=.02,
+                        help='pedal per m/s of target speed. Carries the baseline so the integral '
+                             'only trims; without it the loop undershoots and gains cannot fix it.')
     parser.add_argument('--stop-brake',type=float,default=.2)
     parser.add_argument('--log-dir',type=Path)
     # Closed-loop response checks against 0x741 telemetry (hardware mode only; see check_response).
@@ -93,6 +98,7 @@ def parse_args(argv=None):
         if args.max_engage_steer_deg>640:raise ValueError('engage steering limit must not exceed 640 degrees')
         if args.telemetry_timeout>2:raise ValueError('telemetry timeout must not exceed 2 seconds')
         if args.steer_tol_deg>180:raise ValueError('steering tolerance must not exceed 180 degrees')
+        if number(args.ff)<0 or args.ff>1:raise ValueError('ff must be in [0,1]')
         for key in ('max_pedal','stop_brake'):
             if not 0<number(getattr(args,key))<=1:raise ValueError(key+' must be in (0,1]')
         if not 0<args.cmd_timeout<=.5 or not 0<args.engage_timeout<=.5 or not 0<args.source_timeout<=.5:
@@ -162,7 +168,8 @@ class BevDbwBridge(Node):
         self.a=args
         self.dbw=None
         self.gate=InputGate(args.cmd_timeout,args.engage_timeout,args.source_timeout,args.source,args.wheelbase)
-        self.pi=PedalPI(args.kp,args.ki,args.max_pedal,args.stop_brake)
+        self.pi=PedalPI(args.kp,args.ki,args.max_pedal,args.stop_brake,args.ff)
+        self._fb_src=None
         # Uncapped means the planner governs, so the measured-overspeed trip references the wire
         # bound instead -- it must stay armed whether or not an operator cap is set.
         self.speed_ref=args.max_speed_mph if args.max_speed_mph is not None else WIRE_MAX_MPH
@@ -367,7 +374,18 @@ class BevDbwBridge(Node):
             speed=min(speed,WIRE_MAX_MPH)              # never offer the wire more than it accepts
             command=dict(deg=steering,speed_mph=speed,pedal=0.,mode=0)
             if self.a.lon_mode=='pedal':
-                command.update(speed_mph=0.,pedal=self.pi.update(speed/MPS_TO_MPH,target.feedback_mps,dt),mode=1)
+                # Close on the CAR's own wheel speed (CAN 0x284 -> 0x741) when the board is
+                # talking, not the planner's localization estimate. It is the car's actual speed,
+                # it survives localization trouble, and it is the same signal the overspeed trip
+                # already watches -- so feedback and trip can no longer disagree about how fast
+                # the car is going. Falls back to the planner estimate if telemetry is stale.
+                _fb = self.dbw.speed_mps() if self.dbw is not None else None
+                if _fb is None:
+                    _fb = target.feedback_mps
+                    self._fb_src = 'planner'
+                else:
+                    self._fb_src = 'wheel'
+                command.update(speed_mph=0.,pedal=self.pi.update(speed/MPS_TO_MPH,_fb,dt),mode=1)
             deadline=min(now+.02,target.received_mono+self.a.cmd_timeout,
                          self.gate.engage_rx+self.a.engage_timeout,
                          now+self.a.source_timeout-(ros_ns-target.stamp_ns)/1e9)
@@ -392,7 +410,7 @@ class BevDbwBridge(Node):
                         safety_mode=self.hardware.get('safety_mode','verified_configuration' if self.a.actuate else 'dry_run'),
                         firmware_verified=self.hardware.get('protocol_verified') is True and self.hardware.get('timeout_braking_verified') is True,
                         release_required=self.gate.release_required,source_stamp_ns=self.gate.last_stamp_ns,
-                        last_output=self.last_output,telemetry=self.telem,
+                        last_output=self.last_output,telemetry=self.telem,speed_fb=self._fb_src,
                         response_checks=not (self.a.dry_run or self.a.no_response_checks))
             self.status_pub.publish(String(data=json.dumps(status,allow_nan=False)))
             self.last_status=now
