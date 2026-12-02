@@ -18,6 +18,11 @@ import time
 import serial
 
 
+SPEED_SANITY_MPH=120.   # garbage filter, NOT a speed cap: the same bound the telemetry
+                        # parser uses. The wire is an ASCII float over a CAN frame that
+                        # carries mph*100 in a uint16, so it accepts ~655 mph.
+
+
 class DBW:
     def __init__(self, port, baud=115200, settle=2.0):
         if not port or not Path(port).exists():
@@ -72,7 +77,7 @@ class DBW:
         if (any(isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v)
                 for v in (deg,speed_mph,pedal)) or type(mode) is not int or mode not in (0,1)):
             raise ValueError('invalid serial command')
-        if abs(deg)>640 or not 0<=speed_mph<=10 or abs(pedal)>1:
+        if abs(deg)>640 or not 0<=speed_mph<=SPEED_SANITY_MPH or abs(pedal)>1:
             raise ValueError('serial command exceeds software bounds')
         if (mode==0 and pedal!=0) or (mode==1 and speed_mph!=0):
             raise ValueError('mixed longitudinal command modes')

@@ -112,13 +112,15 @@ class SerialTests(unittest.TestCase):
             self.assertTrue(link.command(-2.,speed_mph=1.,deadline_mono=10.02))
         link.ser.write.assert_called_once_with(b'-2.00 1.00 0.0000 0\n')
 
-    def test_ten_mph_boundary_reaches_transport_but_higher_speed_does_not(self):
+    def test_speed_above_ten_reaches_the_transport(self):
+        """The transport rejected anything over 10 mph. That was a software bound, not a wire
+        one -- the frame underneath carries mph*100 in a uint16. Only garbage is refused now."""
         link=self.link()
         with patch('dbw_serial.time.monotonic',return_value=10.):
-            self.assertTrue(link.command(0.,speed_mph=10.,deadline_mono=10.02))
-        link.ser.write.assert_called_once_with(b'0.00 10.00 0.0000 0\n')
+            self.assertTrue(link.command(0.,speed_mph=18.,deadline_mono=10.02))
+        link.ser.write.assert_called_once_with(b'0.00 18.00 0.0000 0\n')
         link.ser.write.reset_mock()
-        with self.assertRaises(ValueError):link.command(0.,speed_mph=10.01)
+        with self.assertRaises(ValueError):link.command(0.,speed_mph=130.)
         link.ser.write.assert_not_called()
 
     def test_no_write_after_deadline(self):
@@ -164,11 +166,12 @@ class ConfigurationTests(unittest.TestCase):
         # pure_pursuit.yaml ceiling (4.4704 m/s = 10 mph) and the wire bound govern instead.
         self.assertIsNone(parse_args([]).max_speed_mph)
 
-    def test_optional_operator_cap_and_cli_boundary(self):
+    def test_optional_operator_cap_has_no_ceiling(self):
         self.assertEqual(parse_args(['--max-speed-mph','10']).max_speed_mph,10.)
         self.assertEqual(parse_args(['--max-speed-mph','1']).max_speed_mph,1.)
-        self.rejects(['--max-speed-mph','10.01'])
-        self.rejects(['--max-speed-mph','-1'])
+        self.assertEqual(parse_args(['--max-speed-mph','25']).max_speed_mph,25.)
+        self.assertIsNone(parse_args([]).max_speed_mph)      # omitted = follow the planner
+        self.rejects(['--max-speed-mph','-1'])               # negative is still nonsense
 
     def test_hardware_requires_real_configuration(self):
         self.rejects(['--actuate'])
@@ -232,7 +235,6 @@ class ConfigurationTests(unittest.TestCase):
                 self.assertIs(args.hardware['protocol_verified'],False)
                 self.assertIsNone(args.hardware['firmware_heartbeat_timeout_s'])
                 constructor.assert_not_called()
-            self.rejects(['--actuate','--hardware-config',str(path),'--max-speed-mph','10.01'])
 
     def test_no_creep_without_feedback(self):
         controller=PedalPI()

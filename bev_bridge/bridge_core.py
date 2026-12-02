@@ -236,7 +236,7 @@ class ResponseMonitor:
                       steer_grace, feedback_tol_mph, feedback_grace):
             if number(value) <= 0:
                 raise ValueError('response monitor thresholds must be positive')
-        if number(max_speed_mph) < 0:
+        if max_speed_mph is not None and number(max_speed_mph) < 0:
             raise ValueError('max_speed_mph must be nonnegative')
         self.max_speed_mph, self.overspeed_margin_mph = max_speed_mph, overspeed_margin_mph
         self.telemetry_timeout, self.no_motion_grace = telemetry_timeout, no_motion_grace
@@ -263,7 +263,11 @@ class ResponseMonitor:
             return 'telemetry_lost' if self.seen else 'telemetry_never_arrived'
         if not self.seen or telem_age > self.telemetry_timeout:
             return None
-        if meas_mph is not None and meas_mph > self.max_speed_mph+self.overspeed_margin_mph:
+        # No operator cap means the planner governs the speed, so there is no fixed number to
+        # trip at: the reference becomes what was COMMANDED. The trip still catches the car
+        # running away from the command, which is its job, without being a speed limit.
+        reference = self.max_speed_mph if self.max_speed_mph is not None else cmd_speed_mph
+        if meas_mph is not None and meas_mph > reference+self.overspeed_margin_mph:
             return 'overspeed'
         if meas_mph is not None and cmd_speed_mph > self.motion_cmd_mph and meas_mph < self.motion_meas_mph:
             if self.no_motion_since is None:

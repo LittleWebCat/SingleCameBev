@@ -21,8 +21,6 @@ from dbw_serial import DBW
 ROOT=Path(__file__).resolve().parent
 MPS_TO_MPH=2.2369363
 # dbw_serial.command rejects anything above this at the wire, independently of any CLI value.
-# It is the backstop, and the reference for the overspeed trip when no CLI cap is set.
-WIRE_MAX_MPH=10.
 
 
 def parse_args(argv=None):
@@ -41,7 +39,7 @@ def parse_args(argv=None):
     # 4.4704 m/s (= 10 mph) and lowers that for curvature and the endpoint, so passing his target
     # through faithfully is bounded by HIS limit. A CLI value is an extra, tighter operator cap.
     parser.add_argument('--max-speed-mph',type=float,default=None,
-                        help='optional operator speed cap in mph (max 10); omitted = follow the planner')
+                        help='optional operator speed cap in mph; omitted = follow the planner')
     parser.add_argument('--lon-mode',choices=('speed_hold','pedal'),default='speed_hold')
     parser.add_argument('--rate',type=float,default=50.)
     parser.add_argument('--cmd-timeout',type=float,default=.3)
@@ -93,8 +91,6 @@ def parse_args(argv=None):
         if args.max_speed_mph is not None and number(args.max_speed_mph)<0:
             raise ValueError('max_speed_mph must be nonnegative')
         if not 10<=args.rate<=100:raise ValueError('rate must be 10..100 Hz')
-        if args.max_speed_mph is not None and args.max_speed_mph>WIRE_MAX_MPH:
-            raise ValueError('software speed cap is 10 mph')
         if args.max_road_angle>math.pi/2:raise ValueError('invalid road-wheel angle bound')
         for key in ('max_lat_jerk','max_lat_accel','max_curvature'):
             if number(getattr(args,key))<=0:raise ValueError(key+' must be positive')
@@ -121,8 +117,6 @@ def parse_args(argv=None):
             if external:
                 if not isinstance(hardware.get('external_safety_report'),str) or not hardware['external_safety_report'].strip():
                     raise ValueError('operator-managed mode requires the external safety responsibility report')
-                if args.max_speed_mph is not None and args.max_speed_mph>WIRE_MAX_MPH:
-                    raise ValueError('operator-managed speed cap is 10 mph')
             else:
                 for key in ('protocol_verified','steering_calibration_verified','speed_feedback_verified',
                             'zero_speed_braking_verified','timeout_braking_verified','hardware_estop_verified'):
@@ -181,9 +175,7 @@ class BevDbwBridge(Node):
         self._fb_src=None
         self.clip=None if args.no_curvature_clip else CurvatureClip(
             args.max_lat_jerk,args.max_lat_accel,args.max_curvature)
-        # Uncapped means the planner governs, so the measured-overspeed trip references the wire
-        # bound instead -- it must stay armed whether or not an operator cap is set.
-        self.speed_ref=args.max_speed_mph if args.max_speed_mph is not None else WIRE_MAX_MPH
+        self.speed_ref=args.max_speed_mph
         self.monitor=ResponseMonitor(self.speed_ref,args.overspeed_margin_mph,args.telemetry_timeout,
                                      args.no_motion_grace,args.steer_tol_deg,args.steer_grace,
                                      feedback_tol_mph=args.feedback_tol_mph,
@@ -382,7 +374,6 @@ class BevDbwBridge(Node):
             speed=target.speed_mps*MPS_TO_MPH          # follow the planner faithfully
             if self.a.max_speed_mph is not None:
                 speed=min(self.a.max_speed_mph,speed)  # optional, tighter operator cap
-            speed=min(speed,WIRE_MAX_MPH)              # never offer the wire more than it accepts
             command=dict(deg=steering,speed_mph=speed,pedal=0.,mode=0)
             if self.a.lon_mode=='pedal':
                 # Close on the CAR's own wheel speed (CAN 0x284 -> 0x741) when the board is
