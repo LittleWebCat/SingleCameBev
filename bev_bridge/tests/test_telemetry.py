@@ -9,6 +9,7 @@ edited. The firmware line shape is dbw_esp_full's 0x741 echo via adapter_esp:
     T,<ms>,<angle_deg>,<mph>,<engaged>,<setpoint_deg>,<blinkL>,<blinkR>
 """
 import contextlib
+import math
 import json
 import os
 import sys
@@ -433,3 +434,55 @@ class PedalFeedforward(unittest.TestCase):
         for _ in range(200):
             p.update(2.7, 2.7, .05)                      # perfect tracking
         self.assertLess(abs(p.integral), 1e-6, "integral must stay idle when ff already fits")
+
+
+class CurvatureClipping(unittest.TestCase):
+    """ISO limits on the DESIRED CURVATURE, ported from mila-av Tracker.clip_curvature.
+
+    The bridge already rate-limited the steering ANGLE, but that is downstream of the lag. A
+    lateral limit cycle is generated in the curvature request -- mila-av's own 5.5 s, +/-55 deg
+    weave was curvature gain, not the angle limiter.
+    """
+    def clip(self, **kw):
+        from bridge_core import CurvatureClip
+        return CurvatureClip(**kw)
+
+    def test_a_step_request_is_rate_limited_by_lateral_jerk(self):
+        c = self.clip()
+        first = c(0.2, 3.0, 0.05)
+        self.assertLess(first, 0.2 / 4, f"step passed through nearly unclipped ({first:.4f})")
+        self.assertTrue(c.rate_clipped)
+
+    def test_the_jerk_limit_tightens_with_speed(self):
+        """max_rate = jerk / v^2, so the faster you go the gentler the allowed curvature change."""
+        slow, fast = self.clip(), self.clip()
+        self.assertGreater(slow(0.2, 2.0, 0.05), fast(0.2, 8.0, 0.05))
+
+    def test_lateral_accel_caps_sustained_curvature(self):
+        c = self.clip()
+        for _ in range(400):
+            c(0.2, 8.0, 0.05)                       # ask for a lot, for a long time, at speed
+        self.assertLessEqual(c.last, 3.0 / 64 + 1e-9, "lateral-accel cap not enforced")
+
+    def test_hard_minimum_radius_is_enforced_at_low_speed(self):
+        c = self.clip(max_curvature=.2)
+        for _ in range(400):
+            c(5.0, 1.0, 0.05)
+        self.assertLessEqual(c.last, .2 + 1e-9)
+
+    def test_a_straight_request_stays_straight(self):
+        c = self.clip()
+        for _ in range(50):
+            c(0.0, 5.0, 0.05)
+        self.assertAlmostEqual(c.last, 0.0, places=9)
+
+    def test_it_does_not_blow_up_at_a_standstill(self):
+        """v^2 terms would divide by zero; MIN_SPEED floors it."""
+        c = self.clip()
+        for v in (0.0, 0.01, 0.5):
+            self.assertTrue(math.isfinite(c(0.2, v, 0.05)))
+
+    def test_rejects_nonsense_limits(self):
+        from bridge_core import CurvatureClip
+        with self.assertRaises(ValueError):
+            CurvatureClip(max_lat_accel=0.)

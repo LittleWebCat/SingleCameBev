@@ -295,6 +295,47 @@ class ResponseMonitor:
         return None
 
 
+class CurvatureClip:
+    """Limit the DESIRED CURVATURE by ISO lateral jerk and accel, before it becomes an angle.
+
+    Ported from mila-av `Tracker.clip_curvature`, which is openpilot's `drive_helpers.clip_curvature`
+    ported in turn. The bridge already rate-limits the steering ANGLE, but that is downstream of the
+    lag -- it delays a command that is already wrong. This bounds how fast the *curvature request*
+    may change, which is where a lateral limit cycle is actually generated: mila-av's own 5.5 s,
+    +/-55 deg weave was curvature gain, not the angle limiter.
+
+    The numbers are ISO comfort limits, not a tuning knob -- there is nothing here to fit per-car.
+    It also means an unvetted planner sits behind a bound the bridge enforces regardless.
+    """
+    MIN_SPEED = 1.0          # floor for the v^2 terms; avoids blow-up at a standstill
+
+    def __init__(self, max_lat_jerk=5., max_lat_accel=3., max_curvature=.2):
+        for v in (max_lat_jerk, max_lat_accel, max_curvature):
+            if number(v) <= 0:
+                raise ValueError('curvature limits must be positive')
+        self.max_lat_jerk, self.max_lat_accel, self.max_curv = max_lat_jerk, max_lat_accel, max_curvature
+        self.last = 0.
+        self.rate_clipped = self.accel_clipped = self.max_clipped = False
+
+    def reset(self, curvature=0.):
+        self.last = float(curvature)
+
+    def __call__(self, curvature, v_mps, dt):
+        v = max(number(v_mps), self.MIN_SPEED)
+        asked = number(curvature)
+        rate = self.max_lat_jerk/(v*v)                       # jerk -> max curvature change per second
+        lo, hi = self.last-rate*dt, self.last+rate*dt
+        c = min(hi, max(lo, asked))
+        self.rate_clipped = abs(c-asked) > 1e-12
+        amax = self.max_lat_accel/(v*v)
+        c2 = min(amax, max(-amax, c))
+        self.accel_clipped = abs(c2-c) > 1e-12
+        c3 = min(self.max_curv, max(-self.max_curv, c2))
+        self.max_clipped = abs(c3-c2) > 1e-12
+        self.last = c3
+        return c3
+
+
 class PedalPI:
     """Speed -> pedal. Feedforward carries the baseline; PI only corrects.
 

@@ -15,7 +15,7 @@ from rclpy.node import Node
 from rclpy.qos import QoSProfile,ReliabilityPolicy,DurabilityPolicy
 from std_msgs.msg import String,Bool
 
-from bridge_core import InputGate,PedalPI,ResponseMonitor,StartGate,number
+from bridge_core import CurvatureClip,InputGate,PedalPI,ResponseMonitor,StartGate,number
 from dbw_serial import DBW
 
 ROOT=Path(__file__).resolve().parent
@@ -49,6 +49,12 @@ def parse_args(argv=None):
     parser.add_argument('--source-timeout',type=float,default=.5)
     parser.add_argument('--max-road-angle',type=float,default=.5)
     parser.add_argument('--max-road-rate',type=float,default=.3)
+    # ISO curvature clipping (bridge_core.CurvatureClip). These are comfort limits, not a per-car
+    # tune; --no-curvature-clip exists for A/B only.
+    parser.add_argument('--no-curvature-clip',action='store_true')
+    parser.add_argument('--max-lat-jerk',type=float,default=5.)
+    parser.add_argument('--max-lat-accel',type=float,default=3.)
+    parser.add_argument('--max-curvature',type=float,default=.2)
     parser.add_argument('--kp',type=float,default=.15)
     parser.add_argument('--ki',type=float,default=.05)
     # The firmware no longer caps throttle (OUT_SAT_ACCEL 0.20 -> 1.00, 2026-12-01), so in pedal
@@ -90,6 +96,8 @@ def parse_args(argv=None):
         if args.max_speed_mph is not None and args.max_speed_mph>WIRE_MAX_MPH:
             raise ValueError('software speed cap is 10 mph')
         if args.max_road_angle>math.pi/2:raise ValueError('invalid road-wheel angle bound')
+        for key in ('max_lat_jerk','max_lat_accel','max_curvature'):
+            if number(getattr(args,key))<=0:raise ValueError(key+' must be positive')
         for key in ('telemetry_timeout','overspeed_margin_mph','no_motion_grace','steer_tol_deg','steer_grace'):
             if number(getattr(args,key))<=0:raise ValueError(key+' must be positive')
         for key in ('max_engage_steer_deg','max_engage_cte_m','max_engage_heading_rad','sat_grace',
@@ -158,6 +166,7 @@ class BevDbwBridge(Node):
     telem_seen=False
     start=None
     start_block=None
+    clip=None
     seeded=False
     first_cmd_mono=None
     last_cmd_speed=0.
@@ -170,6 +179,8 @@ class BevDbwBridge(Node):
         self.gate=InputGate(args.cmd_timeout,args.engage_timeout,args.source_timeout,args.source,args.wheelbase)
         self.pi=PedalPI(args.kp,args.ki,args.max_pedal,args.stop_brake,args.ff)
         self._fb_src=None
+        self.clip=None if args.no_curvature_clip else CurvatureClip(
+            args.max_lat_jerk,args.max_lat_accel,args.max_curvature)
         # Uncapped means the planner governs, so the measured-overspeed trip references the wire
         # bound instead -- it must stay armed whether or not an operator cap is set.
         self.speed_ref=args.max_speed_mph if args.max_speed_mph is not None else WIRE_MAX_MPH
@@ -411,6 +422,9 @@ class BevDbwBridge(Node):
                         firmware_verified=self.hardware.get('protocol_verified') is True and self.hardware.get('timeout_braking_verified') is True,
                         release_required=self.gate.release_required,source_stamp_ns=self.gate.last_stamp_ns,
                         last_output=self.last_output,telemetry=self.telem,speed_fb=self._fb_src,
+                        curv_clip=None if self.clip is None else dict(
+                            rate=self.clip.rate_clipped,accel=self.clip.accel_clipped,
+                            maxk=self.clip.max_clipped),
                         response_checks=not (self.a.dry_run or self.a.no_response_checks))
             self.status_pub.publish(String(data=json.dumps(status,allow_nan=False)))
             self.last_status=now
