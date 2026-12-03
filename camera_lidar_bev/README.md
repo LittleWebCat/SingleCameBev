@@ -18,6 +18,11 @@ See the [visual results gallery](docs/results.md) for the GPS/LiDAR drive compar
 
 ## Live 3D BEV with prediction and planning
 
+**Running it in real time on the Thor:** [docs/thor_realtime.md](docs/thor_realtime.md) lists every model, process and
+system change made for real time (TensorRT engines, GPU sweep merging, Triton kernels, GPU stream priorities, clock
+locking, DDS buffers, CPU-thread and USB-camera fixes) with the measured time of each part, and how to measure the
+whole pipeline's GPU / CPU / memory load.
+
 One RViz 3D view of the localized car with CenterPoint 3D boxes (vehicles, pedestrians, cyclists), their
 predicted paths (5 s vehicles, 4 s pedestrians), the aligned HD map (lanes, kerbs, crosswalks, stop lines), the
 mapped route, the kept stop signs and a planned trajectory, plus charts of measured vs planned vx, vy, ax, ay and a
