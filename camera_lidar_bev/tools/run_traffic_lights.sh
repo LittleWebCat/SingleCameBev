@@ -27,8 +27,20 @@ if [ ! -s "$MODELS/tlnet_n_all3y_fp16.engine" ]; then
     --memPoolSize=workspace:256 > "$MODELS/build.log" 2>&1 || { echo "engine build failed: $MODELS/build.log"; exit 1; }
 fi
 cam=front_narrow
-dev=/dev/v4l/by-path/platform-a80aa10000.usb-usb-0:4.1.3.3:1.0-video-index0
-if pgrep -f "__node:=${cam}_camera_bridge" > /dev/null; then echo "  narrow camera already running"
+# The narrow camera is port 3.3 of the camera hub; the hub's own port on the Thor has changed (4.1 -> 4.2 on
+# 2026-12-02), so take whichever 4.N it is on now.
+dev=$(ls /dev/v4l/by-path/platform-a80aa10000.usb-usb-0:4.[0-9].3.3:1.0-video-index0 2> /dev/null | head -1)
+dev=${dev:-/dev/v4l/by-path/platform-a80aa10000.usb-usb-0:4.1.3.3:1.0-video-index0}
+usb=1-$(echo "$dev" | grep -o '4\.[0-9]\.3\.3')  # its USB device, for a reset
+echo "  narrow camera: ${dev##*/} (USB $usb)"
+image_arrives() { timeout 6 ros2 topic echo --once /camera/$cam/image_raw --field header.stamp > /dev/null 2>&1; }
+if pgrep -f "__node:=${cam}_camera_bridge" > /dev/null && ! image_arrives; then
+  # a camera process left running whose stream has stalled (e.g. a UVC USB overflow): do not reuse it
+  echo "  ! narrow camera process running but no image arrives: stopping it and starting a new one"
+  for p in $(pgrep -f "__node:=${cam}_camera_bridge"); do kill -TERM "$p" 2> /dev/null; done; sleep 2
+  for p in $(pgrep -f "__node:=${cam}_camera_bridge"); do kill -KILL "$p" 2> /dev/null; done; sleep 1
+fi
+if pgrep -f "__node:=${cam}_camera_bridge" > /dev/null; then echo "  narrow camera already running (images arriving)"
 elif [ ! -e "$dev" ]; then echo "  ! narrow camera not connected ($dev)"; exit 1
 elif fuser "$(readlink -f "$dev")" > /dev/null 2>&1; then echo "  ! narrow camera busy (another program has it)"; exit 1
 else
@@ -37,6 +49,8 @@ else
     -p frame_id:=camera_${cam}_optical_frame -p calibration_file:=$ROOT/config/calibration/rig_20261125/${cam}_1024x768.yaml \
     -p image_topic:=/camera/$cam/image_raw -p camera_info_topic:=/camera/$cam/camera_info
   sleep 3
+  image_arrives || echo "  ! no image from the narrow camera yet: if this persists, the camera is stuck on USB; replug it or reset it:
+      echo 0 | sudo tee /sys/bus/usb/devices/$usb/authorized && sleep 1 && echo 1 | sudo tee /sys/bus/usb/devices/$usb/authorized"
 fi
 DET_ARGS=(); MAP_ARGS=()
 for a in "$@"; do [ "$a" = "--show" ] && MAP_ARGS+=(--show) || DET_ARGS+=("$a"); done  # one window: the mapper's

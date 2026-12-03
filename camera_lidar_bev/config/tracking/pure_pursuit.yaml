@@ -13,7 +13,8 @@ path_tracker:
     # User reports connector at rear: os_sensor +X points forward when upright.
     # Nominal mounting yaw is 0 rad; exact alignment has not been measured.
     sensor_yaw_in_vehicle_rad: 0.0
-    min_lookahead_m: 3.0
+    # 5 m since 2026-11-30 (was 3): low-speed steering jitter and the backlash weave; see bev_bridge SteerFilter
+    min_lookahead_m: 5.0
     max_lookahead_m: 12.0
     lookahead_time_s: 1.5
     max_path_distance_m: 5.0

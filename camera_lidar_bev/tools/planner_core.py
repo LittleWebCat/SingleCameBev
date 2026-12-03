@@ -52,6 +52,14 @@ class PlannerConfig:
     # enough to stop at least left_turn_stop_margin_m before the crossing does not block: it is stopping / giving way
     left_turn_brake_mps2: float = 0.5
     left_turn_stop_margin_m: float = 5.0
+    # Stop signs where the car waits for cross traffic from both sides before it goes (the T-junction after stop sign 0,
+    # route 122 m: turning left onto the main road, 2026-12-02). After the full stop the car stays at the line while a
+    # vehicle on any lane of the next intersection that does not go its own way (main road from the left and from the
+    # right, cars turning in) is in / next to its crossing or reaches it within the time the car needs to clear the
+    # intersection from a standstill (left_turn_gap_s, left_turn_extra_s); it goes once they have been clear for
+    # left_turn_clear_s. Traffic seen only after it went stops it at the left-turn waiting point before the first crossing
+    # (the last safe place); past that it is committed. Replaces the left-turn wait at that intersection.
+    stop_yield_stops: tuple = (0,)
     # Pass around small objects that do not move (cones; the detector often calls them 'person'), instead of stopping.
     # Only with the HD map's kerbs known (road_room), the object still >= nudge_still_s and never seen moving, the car's
     # side >= nudge_clearance_m from it, inside the kerbs, no oncoming vehicle when moving left, at <= nudge_speed_mps;
@@ -76,12 +84,40 @@ class PlannerConfig:
     horizon_s: float = 8.0
     lidar_to_front_m: float = 2.35
     emergency_decel_mps2: float = 6.5  # allowed only when max_decel cannot stop before the object ahead
+    # Still small objects in the path (cones, barriers, bikes, people standing still: within still_small_moved_m of
+    # where first seen and slower than still_small_speed_mps) are braked for at most this hard, never with max_decel or
+    # the emergency braking: seen early the car eases to a stop, seen too late for that it does not stop (the operator's
+    # e-stop covers a real one). 2026-12-02 drives, route 660-730 m: false 'person' / cone boxes 0.1-0.5 m beside the
+    # car's side between it and parked cars braked the plan at 4-6.5 m/s^2 from 6-9 mph. Anything moving, vehicles and
+    # crossing / cut-in objects keep full braking. 0 turns this off.
+    still_small_max_decel_mps2: float = 1.5
+    still_small_speed_mps: float = 1.0
+    still_small_moved_m: float = 1.0
+    # Oncoming vehicles passing beside the path are not obstacles: moving towards the car along the road faster than
+    # oncoming_min_mps, not heading for the path, inner edge >= oncoming_margin_m beyond the car's side. 2026-12-02
+    # drive, narrow street at route 644-684 m: oncoming buses, trucks and cars 2.4-2.8 m left of the route (0.6 m beyond
+    # the car's side) counted as stopped objects in the corridor and braked the plan at 6.5 m/s^2. Head-on in the car's
+    # own path, or turning across it: still an obstacle. oncoming_min_mps = 0 turns this off.
+    oncoming_min_mps: float = 1.0
+    oncoming_margin_m: float = 0.1  # boxes of big vehicles close by are ~0.3-0.6 m too wide (a bus 3.2 m): 0.3 kept them
     track_objects: bool = True  # tracker-based lead and crossing checks (False: the first version, raw detections)
     conflict_horizon_s: float = 4.0  # predicted paths of moving objects checked this far for entering the lane
     conflict_persist_s: float = 0.4  # pedestrians / cyclists: the predicted entry must hold this long (vehicles 0.1 s)
     yellow_max_decel_mps2: float = 3.0  # on yellow: stop if this braking is enough, else go through (latched per yellow)
+    # A red straight after a green (no yellow seen) must be seen this long before it counts, and is then treated like a
+    # yellow: stopped for only if that takes at most yellow_max_decel. A real light shows yellow first, so the jump is a
+    # missed yellow or a false red (2026-11-30 fourth drive, signal 1: one of its two heads read red for ~1 s from a
+    # box twice the light's size, the other stayed green; the plan braked at 4 m/s^2 from 20 mph on a green).
+    sudden_red_confirm_s: float = 1.0
     unknown_light: str = 'stop'  # a signal not seen recently: 'go' (map only) or 'stop' (treat as red within light_zone_m)
     light_zone_m: float = 30.0  # 'stop' policy: an unknown signal closer than this is a stop target
+    # A light still applies after the stop point if the car crossed it while the light said stop (an overshoot: the
+    # 2026-11-30 drive stopped 1.2 m past it at signal 3 and the plan drove on), up to this far past the stop point;
+    # a car that crossed while allowed to go (green, yellow too late to stop) is committed and never stopped in it.
+    light_overshoot_m: float = 5.0
+    # ... but only for a slow crossing (a stop that ran a little long). Faster means driving through: committed, never
+    # braked in the intersection (2026-11-30 second drive: lights 1 and 2 unseen, crossed on green at 13 and 17 mph).
+    light_overshoot_max_mps: float = 2.0
     light_hold_s: float = 2.0  # keep the last accepted colour this long without new observations
     light_green_carry_m: float = 10.0  # a green accepted in the last light_green_carry_s is kept closer than this when
     light_green_carry_s: float = 8.0  #   the light is out of view (unknown), instead of the unknown_light policy
@@ -94,16 +130,26 @@ class PlannerConfig:
     # the last edge_hold_s) are passed, not stopped for: ignored on fixed structure of the prior map (fixture_filter),
     # or on roadside clutter learned from your drives (tools/learn_roadside_clutter.py), else passed: bikes, cones and
     # barriers at edge_pass_base_mps + edge_pass_gain * (clearance - edge_margin_m), 8.7 mph at 0.47 m, 16 mph at 0.9 m;
-    # people only if edge_pass_person_mps > 0 (default 0: stopped for, as before; passing even at 4.5 mph, a person
-    # stepping out hit the car in 20 of 200 simulated passes at 10 mph against 2 when stopping).
+    # people at edge_pass_person_mps (0 = stopped for). 2.0 (4.5 mph) since 2026-11-30, the operator's choice after
+    # simulation (edge_ped_steps_out, 100 episodes each): a person stepping out was hit 0 times when stopping, 2 at
+    # 2.2 mph, 6 at 4.5 mph, 11 at 10 mph; people standing still were passed 75 % of the time instead of 30 %.
     fixture_filter: bool = True
     edge_margin_m: float = 0.3
     edge_pass_base_mps: float = 2.5
     edge_pass_gain_per_s: float = 8.0
-    edge_pass_person_mps: float = 0.0
+    edge_pass_person_mps: float = 2.0
     edge_still_mps: float = 0.5  # still: slower than this (or, once still, slower than 2x this and not approaching)
     edge_toward_mps: float = 0.4  # moving towards the path faster than this: an obstacle again, for edge_hold_s
     edge_hold_s: float = 1.0
+    # Still VEHICLES beside the path (parked cars, a stopped truck at the kerb; 2026-11-30 drive: a parked car 0.58 m
+    # beyond the car's side at 647 m was a stop for the plan, the driver passed it) are passed too, with a door's room:
+    # inner edge >= edge_vehicle_margin_m beyond the car's side, at base + gain * (clearance - margin), at most max
+    # (5.5 mph at 0.58 m, 8 mph from ~0.97 m). Moving, or heading for the path within edge_hold_s: an obstacle.
+    # edge_pass_vehicle_max_mps = 0 turns it off.
+    edge_vehicle_margin_m: float = 0.5
+    edge_pass_vehicle_base_mps: float = 2.2
+    edge_pass_vehicle_gain_per_s: float = 3.0
+    edge_pass_vehicle_max_mps: float = 3.6
 
     @classmethod
     def from_args(cls, args):
@@ -325,6 +371,7 @@ def load_left_turns(route, map_dir, cfg):
     lanes = {e['id']: e for e in layers.get('lane_centerline', [])}
     xy = np.c_[route.x, route.y]
     wrap = lambda a: (a + math.pi) % (2 * math.pi) - math.pi
+    yield_stops = [st for st in load_stops(route, map_dir, cfg) if st['id'] in tuple(cfg.stop_yield_stops or ())]
     turns = []
     for inter in layers.get('intersection', []):
         ins = inside(xy, np.array(inter['points'])[:, :2])
@@ -334,7 +381,9 @@ def load_left_turns(route, map_dir, cfg):
         for run in np.split(idx, np.nonzero(np.diff(idx) > 1)[0] + 1):
             i0, i1 = run[0], run[-1]
             h_in, h_out = route.heading[max(i0 - 20, 0)], route.heading[min(i1 + 20, len(route.s) - 1)]
-            if wrap(h_out - h_in) < math.radians(30):
+            # a stop sign listed in stop_yield_stops just before this intersection: wait there for all cross traffic
+            stop = next((st for st in yield_stops if route.s[i0] - 15.0 <= st['stop_s'] <= route.s[i0] + 2.0), None)
+            if stop is None and wrap(h_out - h_in) < math.radians(30):
                 continue  # not a left turn
             crossings = []
             for lid in inter.get('lane_ids', []):
@@ -342,8 +391,8 @@ def load_left_turns(route, map_dir, cfg):
                     continue
                 pts = np.array(lanes[lid]['points'], float)[:, :2]
                 h0 = math.atan2(*(pts[3] - pts[0])[::-1])
-                if abs(wrap(h0 - h_in)) < math.radians(135):
-                    continue  # not oncoming
+                if abs(wrap(h0 - h_in)) < math.radians(135 if stop is None else 45):
+                    continue  # not oncoming (stop yield: not going the car's own way)
                 path = lane_chain(lanes, lid)
                 cp = route_crossing(route, route.s[i0] - 5, route.s[i1] + 5, path)
                 if cp is not None:
@@ -352,8 +401,14 @@ def load_left_turns(route, map_dir, cfg):
             if crossings:
                 first = min(c['s_c'] for c in crossings)
                 turns.append({'id': int(inter['id']), 'entry_s': float(route.s[i0]), 'crossings': crossings,
-                              'wait_s': first - cfg.lidar_to_front_m - cfg.left_turn_margin_m, 'state': 'clear',
-                              'reason': None})
+                              'wait_s': (stop['stop_s'] if stop is not None else
+                                         first - cfg.lidar_to_front_m - cfg.left_turn_margin_m),
+                              # stop yield: the last place to stop if traffic shows up after the car went (the
+                              # left-turn waiting point, before the first crossing); committed past it
+                              'inner_wait_s': first - cfg.lidar_to_front_m - cfg.left_turn_margin_m,
+                              'kind': 'stop' if stop is not None else 'left_turn',
+                              'stop_id': stop['id'] if stop is not None else None,
+                              'state': 'clear', 'reason': None})
     return turns
 
 
@@ -472,8 +527,10 @@ class RoutePlanner:
         self.nudge_side = {}  # track id -> +1 left / -1 right, kept once chosen
         self.signals = signals or []
         for sig in self.signals:
-            sig.update(seen=[], state='unknown', accepted_t=None, yellow_go=None, target=False)
+            sig.update(seen=[], state='unknown', accepted_t=None, yellow_go=None, target=False, committed=None,
+                       red_since=None, sudden=False)
         self.lead_state = None  # {'t', 's', 'p', 'speed'} of the front object last cycle
+        self.lead_soft = False  # the lead is a still small object: braked for gently only (still_small_max_decel_mps2)
         self.tracker = Tracker('cv', confirm_hits=2, max_coast_s=1.0) if self.cfg.track_objects else None
         self.frame_t = None
         self.conflict = None  # last crossing / cut-in object the plan yields to (for display and logs)
@@ -507,7 +564,10 @@ class RoutePlanner:
     def update_signals(self, s_ego, v_ego, t):
         """Filter the light colours (majority of the last 0.5 s, at least 2 alike; held light_hold_s) and decide which
         signals are stop targets: red; yellow if stopping needs at most yellow_max_decel (decided once per yellow);
-        unknown only with unknown_light='stop' within light_zone_m. Signals the front bumper has passed are ignored."""
+        unknown only with unknown_light='stop' within light_zone_m. A signal stops applying once the front bumper is
+        past the line (stop point + 1 m) if the car crossed while allowed to go or at light_overshoot_max_mps or more
+        ('committed'); if it crept over while the light said stop (an overshoot) it keeps applying up to
+        light_overshoot_m past the stop point."""
         cfg = self.cfg
         for sig in self.signals:
             sig['seen'] = [o for o in sig['seen'] if t - o[0] <= 0.5]
@@ -515,20 +575,38 @@ class RoutePlanner:
             for _, c in sig['seen']:
                 votes[c] = votes.get(c, 0) + 1
             best = max(votes, key=votes.get) if votes else None
+            if best != 'red':
+                sig['red_since'] = None
             if best is not None and votes[best] >= 2:
-                if best != sig['state']:
-                    sig['yellow_go'] = None
-                sig['state'], sig['accepted_t'] = best, t
-                sig['last_colour'] = best
+                if best == 'red' and sig['state'] == 'green' and cfg.sudden_red_confirm_s > 0:
+                    # green -> red with no yellow: keep the green until the red has held sudden_red_confirm_s
+                    sig['red_since'] = sig['red_since'] or t
+                    if t - sig['red_since'] < cfg.sudden_red_confirm_s:
+                        best = None
+                        sig['accepted_t'] = t
+                    else:
+                        sig['sudden'] = True
+                elif best != sig['state']:
+                    sig['sudden'] = False
+                if best is not None:
+                    if best != sig['state']:
+                        sig['yellow_go'] = None
+                    sig['state'], sig['accepted_t'] = best, t
+                    sig['last_colour'] = best
             elif sig['accepted_t'] is None or t - sig['accepted_t'] > cfg.light_hold_s:
                 sig['state'] = 'unknown'
             to_go = sig['stop_s'] - s_ego
-            if to_go < -1.0 or to_go > 120.0:
+            if to_go > 30.0:
+                sig['committed'] = None  # far before it again (next lap): re-armed
+            if to_go < -1.0 and sig['committed'] is None:
+                # crossed now: on a go, or driving through, is committed; slowly over a stop is an overshoot
+                sig['committed'] = not sig['target'] or v_ego >= cfg.light_overshoot_max_mps
+            if to_go > 120.0 or (to_go < -1.0 and (sig['committed'] or to_go < -cfg.light_overshoot_m)):
                 sig['target'] = False
                 continue
-            if sig['state'] == 'red':
+            if sig['state'] == 'red' and not sig['sudden']:
                 sig['target'] = True
-            elif sig['state'] == 'yellow':
+            elif sig['state'] in ('yellow', 'red'):  # a yellow, or a red with no yellow before it (see sudden_red)
                 if sig['yellow_go'] is None:
                     sig['yellow_go'] = v_ego * v_ego / (2 * max(to_go, 0.1)) > cfg.yellow_max_decel_mps2 and to_go > -1.0
                 sig['target'] = not sig['yellow_go']
@@ -573,7 +651,12 @@ class RoutePlanner:
             # slowed for the turn and had to yield past the waiting point (simulation, 2026-11-29: 1.35 s gap)
             need = self.left_turn_clear_time(front, far + ego_len + 1.0, 0.0) + cfg.left_turn_extra_s
             gap_s = max(cfg.left_turn_gap_s, need)
-            if not (lt['wait_s'] - 60 < s_ego and front < lt['wait_s'] + cfg.lidar_to_front_m + 0.5):
+            if lt.get('kind') == 'stop':  # at a stop sign: wait at the line after the full stop; committed once past
+                # the last place to stop before the first crossing (traffic seen only after the car went stops it there)
+                if not (lt['wait_s'] - 60 < s_ego < lt['inner_wait_s'] + 0.5):
+                    lt['state'], lt['reason'] = 'clear', None
+                    continue
+            elif not (lt['wait_s'] - 60 < s_ego and front < lt['wait_s'] + cfg.lidar_to_front_m + 0.5):
                 lt['state'], lt['reason'] = 'clear', None  # far away, or committed / through
                 continue
             blocking = None
@@ -613,7 +696,8 @@ class RoutePlanner:
                     break
             if blocking:
                 lt['state'], lt['clear_since'] = 'yield', None
-                lt['reason'] = f'oncoming {blocking[0]} {blocking[2]:.0f} m from the crossing, {blocking[1]:.1f} s'
+                lt['reason'] = (f"{'cross traffic' if lt.get('kind') == 'stop' else 'oncoming'} {blocking[0]} "
+                                f"{blocking[2]:.0f} m from the crossing, {blocking[1]:.1f} s")
             elif lt['state'] == 'yield':  # stay until the lanes have been clear for left_turn_clear_s (detections flicker)
                 lt['clear_since'] = lt.get('clear_since') or now
                 if now - lt['clear_since'] >= cfg.left_turn_clear_s:
@@ -637,9 +721,13 @@ class RoutePlanner:
         return z - height / 2 > float(self._road_kd[1][i]) + self.cfg.float_max_m
 
     def beside_path(self, x, y, cls, lat, width, still):
-        """For a still small object with its inner edge >= edge_margin_m beyond the car's side: 'fixture' (on fixed
-        structure of the prior map) or its clearance (m, car side to its edge); None if it is an obstacle."""
+        """For a still small object with its inner edge >= edge_margin_m beyond the car's side, or a still vehicle
+        with edge_vehicle_margin_m: 'fixture' (on fixed structure of the prior map) or its clearance (m, car side to its
+        edge); None if it is an obstacle."""
         cfg = self.cfg
+        if still and GROUPS.get(cls) == 'vehicle' and cfg.edge_pass_vehicle_max_mps > 0:
+            clearance = abs(lat) - width / 2 - cfg.ego_half_width_m
+            return clearance if clearance >= cfg.edge_vehicle_margin_m else None
         if not still or cls not in SMALL_CLASSES:
             return None
         person = cls == 'person'
@@ -675,13 +763,14 @@ class RoutePlanner:
             if best is None or gap < best[0]:
                 best = (gap, proj[0], np.array([x, y, z]), cls)
         if best is None:
-            self.lead_state = None
+            self.lead_state, self.lead_soft = None, False
             return None
         gap, s_obj, p, cls = best
         prev, speed = self.lead_state, 0.0
         if prev is not None and np.linalg.norm(prev['p'][:2] - p[:2]) < 3.0 and t > prev['t']:
             raw = (s_obj - prev['s']) / (t - prev['t'])
             speed = prev['speed'] + min(1.0, (t - prev['t']) / 0.5) * (raw - prev['speed'])
+        self.lead_soft = False  # (untracked: no history to tell a still object)
         self.lead_state = {'t': t, 's': s_obj, 'p': p, 'speed': speed}
         return max(gap, 0.0), max(speed, 0.0), cls
 
@@ -771,6 +860,8 @@ class RoutePlanner:
                 tr.streak = getattr(tr, 'streak', 0) + 1 if t - getattr(tr, 'prev_seen', -1.0) < 0.15 else 1
                 tr.prev_seen = t
                 tr.first_seen = getattr(tr, 'first_seen', t)
+                if not hasattr(tr, 'first_pos'):
+                    tr.first_pos = np.array(tr.position(), float)
                 if tr.hits >= 5 and float(np.hypot(*tr.velocity())) > 0.6:
                     tr.ever_moved = True  # a person that walked: never passed around, even if it stops
             # a track is real after detections in consecutive frames; young tracks are dropped after a short gap, so
@@ -802,22 +893,32 @@ class RoutePlanner:
                          (speed < cfg.edge_still_mps or (was_still and speed < 2 * cfg.edge_still_mps)))
                 if still:
                     tr.still_t = now
+                h = float(route.at(proj[0])[3])
+                along = vel[0] * math.cos(h) + vel[1] * math.sin(h)
+                if (cfg.oncoming_min_mps > 0 and tr.group == 'vehicle' and along < -cfg.oncoming_min_mps
+                        and toward <= cfg.edge_toward_mps
+                        and abs(proj[1]) - width / 2 - cfg.ego_half_width_m >= cfg.oncoming_margin_m):
+                    continue  # oncoming traffic passing beside the path (see oncoming_min_mps)
                 side = self.beside_path(x, y, tr.cls, proj[1], width, still)
                 if side == 'fixture':
                     continue  # a pole / post / barrier of the map at the road edge, whatever the detector calls it
                 if side is not None:  # beside the path: pass it, slower the closer it is (plan())
                     v_pass = (cfg.edge_pass_person_mps if tr.cls == 'person' else
+                              min(cfg.edge_pass_vehicle_max_mps, cfg.edge_pass_vehicle_base_mps +
+                                  cfg.edge_pass_vehicle_gain_per_s * (side - cfg.edge_vehicle_margin_m))
+                              if tr.group == 'vehicle' else
                               cfg.edge_pass_base_mps + cfg.edge_pass_gain_per_s * (side - cfg.edge_margin_m))
                     self.edge_passes.append({'cls': tr.cls, 's': proj[0], 'clearance': round(side, 2),
                                              'v': min(cfg.max_speed_mps, v_pass)})
                     continue
-                h = float(route.at(proj[0])[3])
-                along = vel[0] * math.cos(h) + vel[1] * math.sin(h)
                 v_std = math.sqrt(max(float(np.trace(tr.P[2:4, 2:4])) / 2, 0.0)) if hasattr(tr, 'P') and tr.P.shape[0] >= 4 else 0.5
                 v_lead = max(0.0, along - v_std)  # conservative: a new or uncertain track counts as slower
                 gap = proj[0] - s_ego - cfg.lidar_to_front_m - length / 2
+                soft = (cfg.still_small_max_decel_mps2 > 0 and tr.cls in SMALL_CLASSES
+                        and speed < cfg.still_small_speed_mps
+                        and float(np.hypot(*(np.asarray(tr.position(), float) - tr.first_pos))) <= cfg.still_small_moved_m)
                 if best is None or gap < best[0]:
-                    best = (gap, v_lead, tr.cls, np.array([x, y, tr.z]), proj[0])
+                    best = (gap, v_lead, tr.cls, np.array([x, y, tr.z]), proj[0], soft)
                 continue
             # moving and heading into the lane ahead: yield where its predicted path enters the corridor
             if speed < MIN_SPEED[tr.group] or tr.hits < 4:
@@ -851,14 +952,14 @@ class RoutePlanner:
             if t_ego < tau - 1.0:  # the ego is through well before it arrives
                 continue
             if best is None or to_go < best[0]:
-                best = (max(to_go, 0.0), 0.0, tr.cls, np.array([x, y, tr.z]), s_c)
+                best = (max(to_go, 0.0), 0.0, tr.cls, np.array([x, y, tr.z]), s_c, False)
                 conflict = {'class': tr.cls, 'enters_in_s': round(tau, 1), 'at_s': round(s_c, 1)}
         self.conflict = conflict
         if best is None:
-            self.lead_state = None
+            self.lead_state, self.lead_soft = None, False
             return None
-        gap, v_lead, cls, p, s_obj = best
-        self.lead_state = {'t': now, 's': s_obj, 'p': p, 'speed': v_lead}
+        gap, v_lead, cls, p, s_obj, self.lead_soft = best
+        self.lead_state = {'t': now, 's': s_obj, 'p': p, 'speed': v_lead, 'soft': self.lead_soft}
         return max(gap, 0.0), v_lead, cls
 
     def plan(self, s_ego, lateral, v0, lead):
@@ -894,7 +995,11 @@ class RoutePlanner:
                 targets.append((sig['stop_s'], 'traffic_light', sig['id']))
         for lt in self.left_turns:
             if lt['state'] == 'yield':
-                targets.append((lt['wait_s'], 'yield_left_turn', lt['id']))
+                if lt.get('kind') == 'stop':  # at the stop line, or (already past it) before the first crossing
+                    targets.append((lt['wait_s'] if s_ego <= lt['wait_s'] + 1.0 else lt['inner_wait_s'],
+                                    'yield_cross_traffic', lt['id']))
+                else:
+                    targets.append((lt['wait_s'], 'yield_left_turn', lt['id']))
         stop_s, stop_kind, stop_id = min(targets)
 
         # The speed allowed at each point ahead: cap, curves (held until the rear of the car has left), turns, zones,
@@ -903,7 +1008,11 @@ class RoutePlanner:
                        np.minimum(v_static, np.sqrt(2 * cfg.final_decel_mps2 * np.maximum(stop_s - reach, 0.0))))
         t_arr, s_arr, v_arr, a_arr, reason = [0.0], [s_ego], [v0], [], []
         s, v = s_ego, v0
-        a_prev = self.prev_a
+        soft = lead is not None and self.lead_soft and cfg.still_small_max_decel_mps2 > 0  # see still_small_max_decel
+        # Carry at most comfortable braking into this plan. Urgent braking is never jerk-limited, so if its reason is
+        # still there this plan brakes hard again at once; if it is gone (2026-11-30: a one-frame 'person at 0 m'), the
+        # comfort jerk limit would otherwise keep a -6.5 m/s^2 plan braking for ~6 s with nothing ahead.
+        a_prev = max(self.prev_a, -cfg.comfort_decel_mps2)
         jerk = cfg.jerk_mps3 * dt
         brake_start = min(cfg.brake_start_decel_mps2, 0.8 * cfg.final_decel_mps2)  # see final_decel_mps2
         for k in range(n):
@@ -940,25 +1049,35 @@ class RoutePlanner:
                 # free-road term against the cap: stops, curves and zones are already in `a` (the lower one wins).
                 # Against `target` it exploded near a stop line ((v / 0.1)^4) and asked -15 m/s^2 at 0.2 m/s.
                 a_idm = cfg.max_accel_mps2 * (1 - (v / max(cfg.max_speed_mps, 0.1)) ** 4) - interaction
+                if soft:  # a still small object: gentle braking only, never a sudden stop
+                    a_idm = max(a_idm, -cfg.still_small_max_decel_mps2)
                 if a_idm < a:
                     a = a_idm
                     why = 'follow' if interaction > 0.1 else why  # the front vehicle is what holds the plan back
-            if why in ('cruise', 'curve', 'zone'):  # above the cap or a curve speed: slow comfortably, brake hard only to stop
+            if why in ('cruise', 'curve', 'zone', 'pass_by'):  # above the cap, a curve or a pass speed: slow comfortably,
+                # brake hard only to stop. pass_by (roadside clutter beside the path) included 2026-12-02: boxes seen close
+                # braked at 4 m/s^2 towards their pass speed; now a late one is just passed a little faster.
                 a = max(a, -cfg.comfort_decel_mps2)
             hardest = cfg.max_decel_mps2
-            if lead is not None and why == 'follow':  # cannot stop in time with max_decel: brake harder
+            if lead is not None and why == 'follow' and not soft:  # cannot stop in time with max_decel: brake harder
                 room = lead[0] + lead[1] * (k * dt) - (s - s_ego) - 0.5
                 if v * v > 2 * cfg.max_decel_mps2 * max(room, 0.01):
                     hardest = cfg.emergency_decel_mps2
             a = float(np.clip(a, -hardest, cfg.max_accel_mps2))
             urgent = a < -cfg.comfort_decel_mps2 or a_req > cfg.comfort_decel_mps2
-            if lead is not None and why == 'follow' and a < a_prev:  # closing fast on the car ahead: never delay braking
+            if lead is not None and why == 'follow' and a < a_prev and not soft:  # closing fast: never delay braking
                 closing = v - lead[1]
                 urgent = urgent or (closing > 0.1 and (lead[0] + lead[1] * (k * dt) - (s - s_ego)) / closing < 4.0)
             if a > a_prev + jerk:  # comfort: acceleration changes at most jerk_mps3, except urgent braking
                 a = a_prev + jerk
             elif a < a_prev - jerk and not urgent:
                 a = a_prev - jerk
+            if a < 0 and why != 'follow' and len(reach) > 1:
+                # never brake below the lowest speed required ahead (0 for a stop): the jerk limit on releasing a brake
+                # took the plan to 0.7 mph passing people at the roadside (pass speed 4.5 mph; 2026-11-30, 681 m)
+                ahead = lim[reach >= s]
+                floor = float(np.min(ahead)) if len(ahead) else 0.0
+                a = max(a, (min(floor, v) - v) / dt)
             if v <= 0.0 and a < 0:
                 a = 0.0
             a_prev = a

@@ -63,7 +63,9 @@ SCENARIOS = ['slow_lead', 'lead_brakes', 'stopped_car', 'cut_in', 'pull_out', 'c
              'oncoming', 'stop_and_go', 'dense']
 LIGHT_SCENARIOS = ['light_red', 'light_green', 'light_yellow', 'light_cycle', 'light_red_queue']
 INTERSECTION_SCENARIOS = ['intersection_oncoming', 'intersection_oncoming_yellow', 'intersection_oncoming_stops',
-                          'intersection_oncoming_slows_goes']
+                          'intersection_oncoming_slows_goes', 'intersection_cross_traffic']
+# The T-junction after stop sign 0 (intersection 0): main-road lanes from the right (166) and from the left (168, 169).
+CROSS_TRAFFIC = [(0, 166, True), (0, 168, True), (0, 169, True)]
 CONE_SCENARIOS = ['static_cone', 'static_cone_oncoming', 'ped_stops_in_lane', 'edge_still_ped', 'edge_ped_steps_out']
 # Oncoming HD-map lanes at the route's intersections (2026-11-27 map): (intersection, lane, crosses the route).
 # The route turns left at 0, 2 and 3, across the oncoming lanes; at 1 and 4 it goes straight and they pass by.
@@ -231,7 +233,8 @@ def make_intersection_scenario(name, route, rng, cfg, map_dir):
     """An oncoming car on its HD-map lane through one of the route's intersections. Crossing cases (the ego turns left
     across it) are timed to reach the crossing point around when the ego does; passing cases (ego straight) check that
     the ego does not brake for traffic that stays in its own lane. Returns (s0, v0, actors, conflict info)."""
-    pool = ([o for o in ONCOMING if o[2] and o[0] in (2, 3)] if name.endswith('_yellow') else
+    pool = (CROSS_TRAFFIC if name == 'intersection_cross_traffic' else
+            [o for o in ONCOMING if o[2] and o[0] in (2, 3)] if name.endswith('_yellow') else
             [o for o in ONCOMING if o[2]] if name.endswith(('_stops', '_slows_goes')) else ONCOMING)
     inter, lane, crosses = pool[int(rng.integers(len(pool)))]
     path = lane_chain(map_dir, lane)
@@ -248,7 +251,14 @@ def make_intersection_scenario(name, route, rng, cfg, map_dir):
     v0 = float(rng.uniform(0.6, 1.0) * cfg.max_speed_mps)
     speed = float(rng.uniform(4.0, 8.0))
     cp = route_crossing(route, entry_s - 5, exit_s + 5, path)
-    if cp is not None:
+    if cp is not None and name == 'intersection_cross_traffic':
+        # main-road traffic (15-30 mph) reaching its crossing from 2 s before to 8 s after the ego's full stop at the
+        # stop sign would end: it must wait at the line for it, then go (stop_yield_stops)
+        s_c, d_c = cp
+        speed = float(rng.uniform(6.7, 13.4))
+        stop_s = next((st['stop_s'] for st in load_stops(route, Path(map_dir), cfg) if st['id'] == 0), s_c)
+        arrive = (stop_s - s0) / max(0.6 * v0, 1.0) + cfg.stop_dwell_s + float(rng.uniform(-2.0, 8.0))
+    elif cp is not None:
         s_c, d_c = cp
         # when the ego's front would reach the crossing (slower through the turn), and a car arriving around then
         eta = (s_c - s0 - cfg.lidar_to_front_m) / max(0.8 * v0, 1.0)
@@ -710,6 +720,9 @@ def main():
             parser.add_argument('--' + f.name.replace('_', '-'), type=lambda v: v.lower() in ('1', 'true', 'yes'), default=f.default)
         elif f.type is str:
             parser.add_argument('--' + f.name.replace('_', '-'), default=f.default)
+        elif f.type is tuple:  # stop ids: comma-separated, empty for none
+            parser.add_argument('--' + f.name.replace('_', '-'), type=lambda v: tuple(int(x) for x in v.split(',') if x.strip()),
+                                default=f.default)
         else:
             parser.add_argument('--' + f.name.replace('_', '-'), type=float, default=f.default)
     args = parser.parse_args()

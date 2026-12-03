@@ -34,7 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MPH = 2.2369363
 TURN_KAPPA = 1.0 / 30.0
 COLOURS = {'cruise': '#7fbf7f', 'curve': '#b0b0b0', 'zone': '#5dade2', 'stop_line': '#e05050',
-           'stopped_at_stop_line': '#a01010', 'traffic_light': '#f39c12', 'yield_left_turn': '#ff9f1c',
+           'stopped_at_stop_line': '#a01010', 'traffic_light': '#f39c12', 'yield_left_turn': '#ff9f1c', 'yield_cross_traffic': '#ff9f1c',
            'follow': '#9467bd', 'pass_by': '#17becf', 'yield': '#ff9f1c', 'route_end': '#444444', 'off_route': '#dddddd'}
 
 

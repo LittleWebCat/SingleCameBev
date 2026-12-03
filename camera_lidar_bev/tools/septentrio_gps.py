@@ -35,6 +35,7 @@ TOPICS = {
     "status": "/sensing/gnss/status",
     "raw_sbf": "/sensing/gnss/raw_sbf",
     "diagnostics": "/sensing/gnss/diagnostics",
+    "velocity": "/sensing/gnss/velocity",
 }
 DNU = -2e10
 MODE_NAMES = {
@@ -170,6 +171,11 @@ def usable_number(value):
     return math.isfinite(value) and value != DNU
 
 
+def usable_velocity(value):
+    # Vn/Ve/Vu are float32: the Do-Not-Use value -2e10 comes back as -19999999488.0, so test the magnitude.
+    return math.isfinite(value) and abs(value) < 1e9
+
+
 def signal_services(signal_info):
     # Follow the official driver's SignalInfo->NavSatStatus service masks.
     return (int(bool(signal_info & 0x3f)) |
@@ -198,6 +204,9 @@ def decode_pvt(block):
     elif not (-math.pi / 2 <= latitude <= math.pi / 2 and -math.pi <= longitude <= math.pi):
         reasons.append("coordinates_out_of_range")
     valid = not reasons
+    # Doppler velocity (ENU order below), independent of the LiDAR; valid with any PVT mode, RTK not needed.
+    north, east, up = struct.unpack_from("<fff", block, 44)
+    velocity_valid = valid and all(usable_velocity(value) for value in (north, east, up))
     nav_status = -1 if not valid else (1 if solution == 6 else (2 if solution in (2, 4, 5, 7, 8, 10) else 0))
     rtk = "no_fix" if not valid else ("fixed" if solution in (4, 7) else ("float" if solution in (5, 8) else "not_rtk"))
     nr_sv = block[74]
@@ -215,7 +224,25 @@ def decode_pvt(block):
         "datum": None if block[73] == 255 else block[73],
         "time_system": None if block[72] == 255 else block[72],
         "sbf_revision": revision,
+        "velocity_valid": velocity_valid,
+        "east_mps": east if velocity_valid else math.nan,
+        "north_mps": north if velocity_valid else math.nan,
+        "up_mps": up if velocity_valid else math.nan,
+        "ground_speed_mps": math.hypot(east, north) if velocity_valid else math.nan,
     }
+
+
+def velocity_report(pvt, receipt_ns):
+    """/sensing/gnss/velocity payload (JSON): one PVT epoch's Doppler velocity, ENU m/s, host receipt stamp.
+    Published on every PVT without waiting for covariance, so it adds no latency."""
+    valid = pvt["velocity_valid"]
+    def value(name):
+        return round(pvt[name], 4) if valid else None
+    return {"stamp_ns": receipt_ns, "gnss_week": pvt["gnss_week"], "tow_ms": pvt["tow_ms"], "valid": valid,
+            "speed_mps": value("ground_speed_mps"), "east_mps": value("east_mps"),
+            "north_mps": value("north_mps"), "up_mps": value("up_mps"),
+            "mode_name": pvt["mode_name"], "satellites_used": pvt["satellites_used"],
+            "source": "gnss_doppler", "timestamp_source": "host_ros_receipt"}
 
 
 def decode_covariance(block):
@@ -514,7 +541,8 @@ def main(argv=None):
             self.publishers_by_name = {name: self.create_publisher(message_type, TOPICS[name], depth)
                                       for name, message_type, depth in (
                                           ("fix", NavSatFix, 100), ("status", String, 100),
-                                          ("raw_sbf", UInt8MultiArray, 1000), ("diagnostics", DiagnosticArray, 10))}
+                                          ("raw_sbf", UInt8MultiArray, 1000), ("diagnostics", DiagnosticArray, 10),
+                                          ("velocity", String, 100))}
             self.assembler = EpochAssembler(self.config["covariance_wait_s"], self.config["stale_after_s"])
             self.reader = TcpReader(self.config, stamp_provider=lambda: self.get_clock().now().nanoseconds)
             self.last_pvt, self.last_pvt_s = None, None
@@ -539,7 +567,11 @@ def main(argv=None):
                 try:
                     block_id, _ = block_header(envelope.data)
                     if block_id == 4007:
-                        self.assembler.add_pvt(decode_pvt(envelope.data), envelope)
+                        pvt = decode_pvt(envelope.data)
+                        self.assembler.add_pvt(pvt, envelope)
+                        velocity = String()
+                        velocity.data = json.dumps(velocity_report(pvt, envelope.receipt_ns), allow_nan=False)
+                        self.publishers_by_name["velocity"].publish(velocity)
                     elif block_id == 5906:
                         self.assembler.add_covariance(decode_covariance(envelope.data), envelope)
                     elif block_id in (4014, 5914):

@@ -369,7 +369,8 @@ def main():
         state['last_plan'] = (t, p['t'], p['v'])
         stop_s, stop_kind, stop_id = p['stop']
         nearest_stop = core.nearest_stop(s_ego)
-        light = min((sg for sg in core.signals if -1.0 < sg['stop_s'] - s_ego < 80), key=lambda sg: sg['stop_s'], default=None)
+        light = min((sg for sg in core.signals if -1.0 < sg['stop_s'] - s_ego < 80 or sg['target']),
+                    key=lambda sg: sg['stop_s'], default=None)
         mode = p['reason']
         if nearest_stop is not None and nearest_stop['state'] == 'stopping':
             mode = 'stopped_at_stop_line'

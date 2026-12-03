@@ -2,10 +2,14 @@
 # Start the complete live 3D BEV in one command, in order:
 #   1 Ouster LiDAR at 1024x20 (20 Hz)      5 object tracking + 4-5 s prediction (tools/object_prediction.py)
 #   2 map localization (waits: localized)  6 route planner + drive recording (tools/route_planner.py)
-#   3 CenterPoint 3D detection             7 measured-vs-planned charts (tools/planner_plots.py)
+#   3 CenterPoint 3D detection             7 measured-vs-planned charts (tools/planner_plots.py; only with --plots)
 #   4 RViz bridge (TF, route, landmarks)   8 BEV scene markers + RViz (config/rviz/bev_planning_3d.rviz)
 # Parts that are already running are reused and left running. Ctrl+C stops only what this script
 # started. Logs: data/bev3d_<UTC>/. Planning only: nothing commands the vehicle.
+# Windows by default: RViz and the speed monitor (tools/speed_monitor.py, read-only: measured / planner / DBW-commanded
+# speed and the limit here, logged to data/speed_monitor_<UTC>.csv; --no-speed-monitor leaves it out). --plots also
+# opens the measured-vs-planned charts, --map-view the GPS vs LiDAR localization window (without it, that view still
+# saves its report and a snapshot to data/localization_compare_*).
 # --tracker also starts the Pure Pursuit path tracker (bev_path_tracking, config/tracking/pure_pursuit.yaml) on the
 # localization poses: /camera_lidar_bev/path_tracking/status (steering_rad, target_speed_mps), the input the DBW bridge
 # (bev_bridge/mila_run.py, branch bridge-actuation) reads. The tracker itself publishes no vehicle commands.
@@ -28,14 +32,16 @@
 # --ft-score S: centerpoint_ft score threshold (default 0.5, the model's recommendation; 0.3 finds more far vehicles,
 # evaluation/centerpoint_ft_vs_default_001.txt).
 #
-#   bash tools/run_bev_3d.sh [--map maps/local_gps_recording_002] [--no-plots] [--lanes] [--tracker] [--dbw] [--max-speed-mph N]
+#   bash tools/run_bev_3d.sh [--map maps/local_gps_recording_002] [--plots] [--map-view] [--no-speed-monitor] [--lanes] [--tracker] [--dbw] [--max-speed-mph N]
 #                            [--lidar-window front|centered] [--detector centerpoint|centerpoint_ft] [--ft-max-rate HZ]
 #                            [--ft-score S]
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 MAP=maps/local_gps_recording_002
-PLOTS=1
+PLOTS=0
+LOC_DISPLAY=(--no-display)  # the GPS vs LiDAR localization window: only with --map-view
+SPEED_MONITOR=1
 TRACKER=0
 PRED_ARGS=()
 PLANNER_ARGS=()
@@ -49,7 +55,10 @@ FT_SCORE=0.5
 while [ $# -gt 0 ]; do
   case $1 in
     --map) MAP=$2; shift 2 ;;
-    --no-plots) PLOTS=0; shift ;;
+    --plots) PLOTS=1; shift ;;
+    --no-plots) PLOTS=0; shift ;;  # (the default now; kept for old command lines)
+    --map-view) LOC_DISPLAY=(); shift ;;
+    --no-speed-monitor) SPEED_MONITOR=0; shift ;;
     --lanes) PRED_ARGS+=(--lanes); shift ;;
     --tracker) TRACKER=1; shift ;;
     --dbw) TRACKER=1; DBW=1; shift ;;
@@ -59,7 +68,7 @@ while [ $# -gt 0 ]; do
     --detector) DETECTOR=$2; [ "$2" = centerpoint ] || [ "$2" = centerpoint_ft ] || { echo "--detector: centerpoint or centerpoint_ft"; exit 2; }; shift 2 ;;
     --ft-max-rate) FT_RATE=$2; shift 2 ;;
     --ft-score) FT_SCORE=$2; shift 2 ;;
-    -h|--help) sed -n 2,33p "$0"; exit 0 ;;
+    -h|--help) sed -n 2,37p "$0"; exit 0 ;;
     *) echo "unknown option $1"; exit 2 ;;
   esac
 done
@@ -134,7 +143,8 @@ echo "2/8 map localization"
 if running 'tools/[l]idar_map_localizer.py'; then
   echo "  localizer already running (reused)"
 else
-  start localization bash tools/run_localization_compare.sh --live --start-sensors --map "$MAP" --max-rate 20
+  start localization bash tools/run_localization_compare.sh --live --start-sensors --map "$MAP" --max-rate 20 \
+    "${LOC_DISPLAY[@]}"
 fi
 echo "  waiting until localized (drive onto / stay on the mapped route)..."
 wait_for 120 "localization" localized || echo "  continuing; RViz fills in once localized"
@@ -188,12 +198,17 @@ fi
 if [ $PLOTS = 1 ]; then
   echo "7/8 planner charts"
   running 'tools/[p]lanner_plots.py' && echo "  already running (reused)" || start plots /usr/bin/python3 tools/planner_plots.py
+else
+  echo "7/8 planner charts: off (--plots to show them)"
 fi
 
 echo "8/8 BEV scene + RViz"
 running 'tools/[b]ev_scene_markers.py' && echo "  scene already running (reused)" || start scene /usr/bin/python3 tools/bev_scene_markers.py --map "$MAP"
 [ -f "$MAP/hdmap/hdmap3d_enu.json" ] && { running 'tools/[h]dmap_publisher.py' && echo "  HD map already running (reused)" || start hdmap /usr/bin/python3 tools/hdmap_publisher.py --map "$MAP"; }
 running 'rviz2 -d config/rviz/[b]ev_planning_3d.rviz' && echo "  RViz already open (reused)" || start rviz rviz2 -d config/rviz/bev_planning_3d.rviz
+if [ $SPEED_MONITOR = 1 ]; then  # read-only speed window (+ data/speed_monitor_<UTC>.csv)
+  running 'tools/[s]peed_monitor.py' && echo "  speed monitor already open (reused)" || start speedmon /usr/bin/python3 tools/speed_monitor.py
+fi
 
 echo
 REC="(planner was already running: see its own output)"

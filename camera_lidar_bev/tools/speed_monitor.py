@@ -3,6 +3,7 @@
 
 One window, last --history-s seconds, all in mph:
   red     real (measured) speed (localization, the planner's rear-axle fit)
+  blue    GPS speed (Septentrio Doppler, /sensing/gnss/velocity; tools/septentrio_gps.py must be running)
   green   planner speed the bridge uses (its planned speed at the command's effect time) -- else the plan's speed in 1 s
   yellow  speed the DBW bridge commands (bev_dbw_bridge last_output; only while it sends commands)
   magenta speed limit here: the planner cap and this stretch's speed zone (MAP/speed_zones.json); dashed: cap only
@@ -10,8 +11,9 @@ One window, last --history-s seconds, all in mph:
   dark red background: stop latched.
 Top line: now values, mode, zone, bridge state; bottom: how far the car lags the command while engaged.
 Logs every update to data/speed_monitor_<UTC>.csv (time, route position, measured / commanded / planner /
-tracker / limit / zone speeds, mode, bridge state, engaged). Read-only: subscribes to /camera_lidar_bev/planner/state,
-/bev_dbw/bridge_status and /camera_lidar_bev/path_tracking/status; commands nothing. q or Esc quits.
+tracker / limit / zone / GPS speeds, mode, bridge state, engaged). Read-only: subscribes to
+/camera_lidar_bev/planner/state, /bev_dbw/bridge_status, /camera_lidar_bev/path_tracking/status and
+/sensing/gnss/velocity; commands nothing. q or Esc quits.
 
   source /opt/ros/jazzy/setup.bash && source install/setup.bash
   /usr/bin/python3 tools/speed_monitor.py [--history-s 60] [--no-window]
@@ -34,8 +36,10 @@ ROOT = Path(__file__).resolve().parents[1]
 MPH = 2.2369363
 WHITE, GREEN, YELLOW, RED, GREY, CYAN = (235, 235, 235), (90, 220, 90), (0, 215, 255), (60, 60, 255), (90, 90, 90), (255, 220, 0)
 MAGENTA = (255, 90, 255)
+BLUE = (255, 140, 40)
+GPS_TOPIC = '/sensing/gnss/velocity'
 FIELDS = ['wall_time', 'route_s_m', 'measured_mph', 'commanded_mph', 'planner_mph', 'tracker_mph', 'limit_mph',
-          'zone_mph', 'cap_mph', 'mode', 'bridge_state', 'actuated', 'engaged', 'stop_latched']
+          'zone_mph', 'cap_mph', 'gps_mph', 'gps_sats', 'mode', 'bridge_state', 'actuated', 'engaged', 'stop_latched']
 
 
 def put(img, text, org, scale=.55, colour=WHITE, thick=1):
@@ -62,6 +66,10 @@ def sample(latest, now):
         row['limit_mph'] = mph(plan.get('speed_limit', plan.get('max_speed')))
     if tracker:
         row['tracker_mph'] = mph(tracker.get('target_speed_mps'))
+    gps = latest.get('gps') if now-latest.get('gps_at', -1e9) < 1. else None
+    if gps and gps.get('valid') is True:   # Doppler ground speed; invalid epochs (no fix, DNU values) are left out
+        row['gps_mph'] = mph(gps.get('speed_mps'))
+        row['gps_sats'] = gps.get('satellites_used')
     if bridge:
         out = bridge.get('last_output') or {}
         row['actuated'] = bridge.get('dry_run') is False
@@ -83,7 +91,7 @@ def draw(rows, history_s, width=1300, height=620):
         put(img, 'waiting for /camera_lidar_bev/planner/state ...', (left, height//2), .8)
         return img
     now = rows[-1]['wall_time']
-    vmax = max([25.]+[r.get(k) or 0 for r in rows for k in ('measured_mph', 'commanded_mph', 'planner_mph', 'limit_mph')])
+    vmax = max([25.]+[r.get(k) or 0 for r in rows for k in ('measured_mph', 'commanded_mph', 'planner_mph', 'limit_mph', 'gps_mph')])
     vmax = 5*math.ceil(vmax/5)
     X = lambda t: int(left+(right-left)*(1-(now-t)/history_s))
     Y = lambda v: int(bottom-(bottom-top)*min(max(v, 0), vmax)/vmax)
@@ -113,12 +121,13 @@ def draw(rows, history_s, width=1300, height=620):
     line('commanded_mph', YELLOW, 1)
     line('planner_mph', GREEN, 2)
     line('measured_mph', RED, 3)
+    line('gps_mph', BLUE, 2)
     r = rows[-1]
     f = lambda v: '  -  ' if v is None else f'{v:5.1f}'
     state = ('STOP LATCHED' if r.get('stop_latched') else
              ('ENGAGED (actuated)' if r.get('actuated') else 'engaged (dry run)') if r.get('engaged') else
              str(r.get('bridge_state') or 'no bridge'))
-    put(img, f"real {f(r.get('measured_mph'))}   planner {f(r.get('planner_mph'))}   commanded {f(r.get('commanded_mph'))}"
+    put(img, f"real {f(r.get('measured_mph'))}  gps {f(r.get('gps_mph'))}   planner {f(r.get('planner_mph'))}   commanded {f(r.get('commanded_mph'))}"
              f"   limit {f(r.get('limit_mph'))}   (zone {f(r.get('zone_mph'))}, cap {f(r.get('cap_mph'))})  mph", (left, 28), .62)
     s = r.get('route_s_m')
     put(img, f"mode {r.get('mode') or '-'}   route {'-' if s is None else f'{s:.0f} m'}   bridge: {state}", (left, 55), .55,
@@ -127,8 +136,9 @@ def draw(rows, history_s, width=1300, height=620):
     if eng:
         lag = sorted(x['commanded_mph']-x['measured_mph'] for x in eng)
         put(img, f'engaged: command - real median {lag[len(lag)//2]:+.1f}, max {lag[-1]:+.1f} mph', (left, height-15), .5, GREY)
-    for k, (name, colour) in enumerate((('real speed', RED), ('planner', GREEN), ('commanded', YELLOW), ('limit (zone/cap)', MAGENTA))):
-        put(img, name, (right-580+k*140, height-15), .5, colour)
+    for k, (name, colour) in enumerate((('real (lidar)', RED), ('gps', BLUE), ('planner', GREEN), ('commanded', YELLOW),
+                                        ('limit (zone/cap)', MAGENTA))):
+        put(img, name, (right-640+k*120, height-15), .5, colour)
     return img
 
 
@@ -155,6 +165,7 @@ def main():
     node.create_subscription(String, '/camera_lidar_bev/planner/state', keep('plan'), 5)
     node.create_subscription(String, '/bev_dbw/bridge_status', keep('bridge'), 5)
     node.create_subscription(String, '/camera_lidar_bev/path_tracking/status', keep('tracker'), 5)
+    node.create_subscription(String, GPS_TOPIC, keep('gps'), 20)
     rows = deque()
     title = 'speed monitor (q quits)'
     node.get_logger().info(f'logging to {out}')

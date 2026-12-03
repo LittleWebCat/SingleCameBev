@@ -21,8 +21,9 @@ BEV scatter in one pass in registers (FP32 math, 1.5 instead of 14 ms: the Tenso
 through the Thor's shared memory). The canvas is FP16 channel-last, the 2D network's own input layout (its engine
 rpn_fp16_hwc8.engine is built once, ~5 min): 128-byte writes per pillar, no reformat in the engine (6.2 instead of
 7.5 ms). --no-triton: PyTorch, the TensorRT encoder and the FP32 canvas. The detector runs on the GPU's highest-priority
-stream. Only heatmap cells above the score threshold are decoded and circle-NMS'd on the CPU (the same boxes as the
-package's decode, 3 instead of 8 ms). Box heights are
+stream. Boxes are decoded all at once: heatmap cells above the score threshold are gathered on the GPU in one
+pass, then circle NMS and the conversion to the sensor frame are vectorised (decode_boxes: the same boxes as the
+package's decode + to_sensor_frame, 1 instead of 6.6 ms with ~20 boxes). Box heights are
 returned to the sensor frame. Every received scan enters the sweep buffer; the network runs on the newest one (at most
 --max-rate per second), so a slow scan does not leave a gap in the sweeps.
 
@@ -131,43 +132,81 @@ class Ground:
     def __init__(self, path, device):
         g = np.load(path)
         self.origin, self.cell = [float(v) for v in g['origin']], float(g['cell'])
-        self.z = torch.from_numpy(g['z'].astype(np.float32)).to(device)
+        self.z_np = g['z'].astype(np.float32)  # (a CPU copy for the few box centres)
+        self.z = torch.from_numpy(self.z_np).to(device)
 
     def __call__(self, x, y):
         i = ((y - self.origin[1]) / self.cell).long().clamp(0, self.z.shape[0] - 1)
         j = ((x - self.origin[0]) / self.cell).long().clamp(0, self.z.shape[1] - 1)
         return self.z[i, j]
 
+    def at(self, x, y):
+        """The same lookup on the CPU (numpy)."""
+        i = np.clip(((y - self.origin[1]) / self.cell).astype(np.int64), 0, self.z_np.shape[0] - 1)
+        j = np.clip(((x - self.origin[0]) / self.cell).astype(np.int64), 0, self.z_np.shape[1] - 1)
+        return self.z_np[i, j]
 
-def decode_fast(CP, outs, thr):
-    """CP.decode for boxes scoring above thr only (the same boxes when fewer than CP.MAX_NUM per task pass, which
-    at thr 0.5 is always): heatmap cells above thr are gathered at once (one copy to the CPU), then circle NMS per
-    task. Returns boxes [M, 9] (nuScenes axes, z at the bottom), scores [M], labels [M] like CP.decode."""
+
+def decode_boxes(CP, outs, thr, z_shift):
+    """CP.decode + CP.to_sensor_frame for the boxes scoring above thr, all at once (the same dicts, in the same
+    order): heatmap cells above thr and their regression values are gathered on the GPU into one [M, 12] array and
+    copied once; circle NMS per task uses a distance matrix (the same greedy result as CP.circle_nms), and the boxes go
+    to the sensor frame together (CP.to_sensor_frame's corner arithmetic, vectorised). The same boxes as CP.decode when
+    fewer than CP.MAX_NUM per task pass thr, which at 0.5 (and 0.3) is always."""
     hm, reg, hei, dim, rot, vel = [o.float()[0] for o in outs]
-    H, W = hm.shape[1:]
     cls, ys, xs = torch.nonzero(hm > thr, as_tuple=True)
-    score = hm[cls, ys, xs]
+    if len(cls) == 0:
+        return []
     task_of = torch.tensor([t for t, names in enumerate(CP.TASKS) for _ in names], device=hm.device)
     t = task_of[cls]
     g = lambda m, ch: m[ch, ys, xs]  # noqa: E731
     bx = (xs.float() + g(reg, 2 * t)) * CP.OUT_STRIDE * CP.VOXEL[0] - CP.HALF_RANGE
     by = (ys.float() + g(reg, 2 * t + 1)) * CP.OUT_STRIDE * CP.VOXEL[1] - CP.HALF_RANGE
-    yaw = torch.atan2(g(rot, 2 * t), g(rot, 2 * t + 1))
-    d = torch.exp(torch.stack([g(dim, 3 * t), g(dim, 3 * t + 1), g(dim, 3 * t + 2)], 1))
-    box = torch.cat([bx[:, None], by[:, None], g(hei, t)[:, None], d, yaw[:, None], g(vel, 2 * t)[:, None],
-                     g(vel, 2 * t + 1)[:, None]], 1)
-    lim = box.new_tensor(CP.POST_CENTER_RANGE)
+    rows = torch.stack([bx, by, g(hei, t), torch.exp(g(dim, 3 * t)), torch.exp(g(dim, 3 * t + 1)),
+                        torch.exp(g(dim, 3 * t + 2)), torch.atan2(g(rot, 2 * t), g(rot, 2 * t + 1)), g(vel, 2 * t),
+                        g(vel, 2 * t + 1), hm[cls, ys, xs], cls.float(), t.float()], 1).cpu().numpy()
+    box, score, cls, t = rows[:, :9], rows[:, 9], rows[:, 10].astype(np.int64), rows[:, 11].astype(np.int64)
+    lim = np.array(CP.POST_CENTER_RANGE, np.float32)
     m = (box[:, :3] >= lim[:3]).all(1) & (box[:, :3] <= lim[3:]).all(1)
-    box, score, cls, t = box[m].cpu().numpy(), score[m].cpu().numpy(), cls[m].cpu().numpy(), t[m].cpu().numpy()
+    box, score, cls, t = box[m], score[m], cls[m], t[m]
     keep = []
-    for k in range(len(CP.TASKS)):
+    for k in range(len(CP.TASKS)):  # circle NMS per task: greedy by score, a kept box removes later ones within thresh
         idx = np.nonzero(t == k)[0]
-        if len(idx):
-            keep.extend(idx[CP.circle_nms(box[idx, :2], score[idx], CP.CIRCLE_NMS[k])])
+        if not len(idx):
+            continue
+        order = score[idx].argsort()[::-1]
+        xy = box[idx[order], :2]
+        near = (xy[:, None, 0] - xy[None, :, 0]) ** 2 + (xy[:, None, 1] - xy[None, :, 1]) ** 2 <= CP.CIRCLE_NMS[k]
+        sup = np.zeros(len(order), bool)
+        kept = 0
+        for i in range(len(order)):
+            if sup[i]:
+                continue
+            keep.append(idx[order[i]])
+            kept += 1
+            if kept >= CP.POST_MAX:
+                break
+            sup[i + 1:] |= near[i, i + 1:]
     keep = np.array(keep, np.int64)
-    box = box[keep]
+    box, score, cls = box[keep], score[keep], cls[keep]
     box[:, 2] -= box[:, 5] * 0.5
-    return torch.from_numpy(box), torch.from_numpy(score[keep]), torch.from_numpy(cls[keep].astype(np.int64))
+    # to the sensor frame (x forward, y left): CP.to_sensor_frame for all boxes at once
+    b = box.astype(np.float64)
+    cn = CP._corners(b)
+    cc = np.stack([cn[..., 1], -cn[..., 0], cn[..., 2] - z_shift], -1)
+    ex, ey = cc[:, 4] - cc[:, 0], cc[:, 3] - cc[:, 0]
+    lx, ly, h = np.linalg.norm(ex, axis=1), np.linalg.norm(ey, axis=1), np.linalg.norm(cc[:, 1] - cc[:, 0], axis=1)
+    longer = lx >= ly
+    ax = np.where(longer[:, None], ex, ey)
+    L, W = np.where(longer, lx, ly), np.where(longer, ly, lx)
+    v = np.stack([b[:, 8], -b[:, 7]], 1)
+    flip = (np.linalg.norm(v, axis=1) > 1.0) & ((v * ax[:, :2]).sum(1) < 0)  # point the heading along the motion
+    yaw = np.where(flip, np.arctan2(-ax[:, 1], -ax[:, 0]), np.arctan2(ax[:, 1], ax[:, 0]))
+    centre, vel = np.round(cc.mean(1), 3), np.round(v, 3)
+    return [dict(label=CP.CLASSES[cls[i]], score=round(float(score[i]), 4), center=centre[i].tolist(),
+                 size=[round(float(L[i]), 3), round(float(W[i]), 3), round(float(h[i]), 3)], yaw=round(float(yaw[i]), 4),
+                 vel=vel[i].tolist())
+            for i in np.argsort(-score, kind='stable') if score[i] >= thr]
 
 
 def voxelize_fast(CP, pts, mask):
@@ -390,13 +429,10 @@ class CenterPointFT:
             sync(); t.append(time.perf_counter())
             o = self.rpn(bev=self.canvas.view(1, 64, CP.GRID, CP.GRID))
             sync(); t.append(time.perf_counter())
-            dets = CP.to_sensor_frame(*decode_fast(CP, tuple(o[k] for k in OUT_NAMES), self.score), self.z_shift,
-                                      min_score=self.score)
+            dets = decode_boxes(CP, tuple(o[k] for k in OUT_NAMES), self.score, self.z_shift)
             if dets and self.ground is not None and T is not None:  # box heights back from the normalised frame
-                ctr = torch.tensor([d['center'] for d in dets], dtype=torch.float32, device=dev)
-                R = torch.as_tensor(T[:3, :3], dtype=torch.float32, device=dev)
-                w = ctr @ R.t() + torch.as_tensor(T[:3, 3], dtype=torch.float32, device=dev)
-                road = (self.ground(w[:, 0], w[:, 1]) - float(T[2, 3])).cpu().numpy()
+                w = np.array([d['center'] for d in dets], np.float32) @ T[:3, :3].T.astype(np.float32) + T[:3, 3].astype(np.float32)
+                road = self.ground.at(w[:, 0], w[:, 1]) - np.float32(T[2, 3])
                 for d, r in zip(dets, road):
                     d['center'][2] = d['center'][2] + float(r) + ROAD_BELOW
             t.append(time.perf_counter())

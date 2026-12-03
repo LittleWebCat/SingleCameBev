@@ -12,7 +12,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 from hdmap_lanes import HDMapLanes  # noqa: E402
-from planner_core import PlannerConfig, RoutePlanner  # noqa: E402
+from planner_core import PlannerConfig, RoutePlanner, load_left_turns, load_stops  # noqa: E402
 from route_geometry import Route  # noqa: E402
 
 MAP = ROOT / 'maps/local_gps_recording_002'
@@ -117,6 +117,20 @@ class PlannerCoreTest(unittest.TestCase):
             pl.lead_vehicle(t, [(80.0 - 8.0 * t, -3.4, 0.0, 4.6, 1.85, 'car', 0.8, math.pi)], 20.0, now=t, v_ego=4.0)
         self.assertIsNone(pl.conflict)
 
+    def oncoming(self, lat, frames=20):
+        pl = RoutePlanner(self.route, [], PlannerConfig())
+        lead = None
+        for k in range(frames):  # oncoming at 5 m/s (11 mph), 30 m ahead at the start
+            t = k * 0.05
+            lead = pl.lead_vehicle(t, [(50.0 - 5.0 * t, lat, 0.0, 4.6, 1.9, 'car', 0.8, math.pi)], 20.0, now=t, v_ego=4.0)
+        return lead
+
+    def test_oncoming_car_beside_the_path_is_not_a_stop(self):  # 2026-12-02, 644-684 m: 0.6 m beyond the car's side
+        self.assertIsNone(self.oncoming(2.45))
+
+    def test_oncoming_car_in_the_path_is_a_stop(self):
+        self.assertIsNotNone(self.oncoming(0.5))
+
     def test_emergency_braking_only_when_needed(self):
         close = RoutePlanner(self.route, [], PlannerConfig()).plan(20.0, 0.0, 4.4, (2.0, 0.0, 'car'))
         far = RoutePlanner(self.route, [], PlannerConfig()).plan(20.0, 0.0, 4.4, (25.0, 0.0, 'car'))  # fresh: no carried accel
@@ -159,18 +173,123 @@ class ClutterTest(unittest.TestCase):
         self.assertLess(v_at, 2.5 + 8.0 * 0.25 + 0.3)  # its pass speed beside it
         self.assertGreater(v_at, 2.0)  # passed, not stopped for
 
-    def test_person_beside_the_path_is_still_a_stop(self):  # unless on mapped structure / learned clutter
-        self.assertIsNotNone(self.lead(RoutePlanner(self.route, [], PlannerConfig()), [self.person(40.0, -1.75)]))
+    def test_person_beside_the_path_is_passed_at_walking_pace(self):  # 2026-11-30: operator's choice, 4.5 mph
+        pl = RoutePlanner(self.route, [], PlannerConfig())
+        self.assertIsNone(self.lead(pl, [self.person(40.0, -1.77)]))      # the 681 m person: 0.57 m clearance
+        self.assertEqual([e['v'] for e in pl.edge_passes], [2.0])
+
+    def test_person_beside_the_path_is_a_stop_when_off(self):
+        self.assertIsNotNone(self.lead(RoutePlanner(self.route, [], PlannerConfig(edge_pass_person_mps=0.0)),
+                                       [self.person(40.0, -1.75)]))
 
     def test_close_to_the_path_is_still_a_stop(self):
         pl = RoutePlanner(self.route, [], PlannerConfig())
         self.assertIsNotNone(self.lead(pl, [self.person(40.0, -1.3)]))  # 0.1 m beyond the car's side
+
+    def test_still_small_object_in_the_path_never_brakes_hard(self):
+        # 2026-12-02, route 660-730 m: false 'person' / cone boxes 0.1 m beside the car's side, seen 3.9 m ahead at
+        # 7.6 mph, braked the plan at up to 6.5 m/s^2; now gentle braking only (the operator has the e-stop)
+        pl = RoutePlanner(self.route, [], PlannerConfig())
+        lead = self.lead(pl, [self.person(26.5, -1.3)])
+        self.assertIsNotNone(lead)
+        self.assertTrue(pl.lead_soft)
+        p = pl.plan(20.0, 0.0, 3.4, lead)
+        self.assertGreaterEqual(min(p['ax']), -PlannerConfig().still_small_max_decel_mps2 - 1e-6)
+
+    def test_still_small_object_hard_braking_when_turned_off(self):
+        pl = RoutePlanner(self.route, [], PlannerConfig(still_small_max_decel_mps2=0.0))
+        lead = self.lead(pl, [self.person(26.5, -1.3)])
+        self.assertFalse(pl.lead_soft)
+        self.assertLessEqual(min(pl.plan(20.0, 0.0, 3.4, lead)['ax']), -PlannerConfig().max_decel_mps2 + 1e-6)  # 4 m/s^2
+
+    def test_walking_person_in_the_path_keeps_full_braking(self):
+        pl = RoutePlanner(self.route, [], PlannerConfig())
+        for k in range(20):  # walking along the lane at 1.4 m/s, 10 m ahead
+            t = k * 0.05
+            lead = pl.lead_vehicle(t, [self.person(32.0 + 1.4 * t, 0.2)], 20.0, now=t, v_ego=5.0)
+        self.assertIsNotNone(lead)
+        self.assertFalse(pl.lead_soft)
+
+    def test_stopped_car_in_the_path_keeps_full_braking(self):
+        pl = RoutePlanner(self.route, [], PlannerConfig())
+        self.assertIsNotNone(self.lead(pl, [(30.0, 0.0, -1.9 + 0.75, 4.6, 1.85, 'car', 0.8, 0.0, 1.5)]))
+        self.assertFalse(pl.lead_soft)
 
     def test_fixture_is_ignored(self):
         pl = RoutePlanner(self.route, [], PlannerConfig(max_speed_mps=8.0))
         pl.fixtures = ({(int(math.floor(40.0 / 0.25)), int(math.floor(-1.75 / 0.25)))}, 0.25)  # a mapped pole
         self.assertIsNone(self.lead(pl, [self.person(40.0, -1.75)]))
         self.assertEqual(pl.edge_passes, [])
+
+
+class RoadsideVehicleTest(unittest.TestCase):
+    """2026-11-30 second drive: a parked car 2.53 m left of the route centre at 647 m (0.58 m beyond the LEAF's side)
+    was a stop for the plan; the driver passed it. Still vehicles with >= 0.5 m are now passed at 5-8 mph."""
+    def setUp(self):
+        xs = np.arange(0, 300, 1.0)
+        self.route = Route(np.c_[xs, np.zeros_like(xs), np.zeros_like(xs)])
+
+    def car(self, x, y, width=2.1):
+        return (x, y, -1.9 + 0.8, 4.6, width, 'car', 0.8, 0.0, 1.6)
+
+    def lead(self, pl, objs, frames=10, s_ego=20.0, step=None):
+        out = None
+        for k in range(frames):
+            o = objs if step is None else step(k)
+            out = pl.lead_vehicle(k * 0.05, o, s_ego, now=k * 0.05, v_ego=5.0)
+        return out
+
+    def test_parked_car_with_room_is_passed_slowly(self):
+        pl = RoutePlanner(self.route, [], PlannerConfig(max_speed_mps=8.9))
+        self.assertIsNone(self.lead(pl, [self.car(40.0, 2.53)]))           # the 647 m car: 0.58 m clearance
+        self.assertEqual(len(pl.edge_passes), 1)
+        self.assertAlmostEqual(pl.edge_passes[0]['v'], 2.2 + 3.0 * (0.58 - 0.5), places=2)   # ~5.5 mph
+        pl.lead_vehicle(1.0, [self.car(40.0, 2.53)], 0.0, now=1.0, v_ego=8.0)   # seen from 40 m back, at 18 mph
+        p = pl.plan(0.0, 0.0, 8.0, None)
+        beside = (np.asarray(p['s']) > 40.0 - 2.35 - 1.0) & (np.asarray(p['s']) < 40.0 + 2.2 + 1.0)
+        v_beside = np.asarray(p['v'])[beside]
+        self.assertTrue(beside.any())
+        self.assertLess(v_beside.max(), 2.44 + 0.15)                     # at its pass speed beside it (5.5 mph)
+        self.assertGreater(v_beside.min(), 1.8)                          # passed, not stopped for
+
+    def test_late_pass_does_not_dip_below_pass_speed(self):
+        """2026-11-30 fifth drive, 681 m: people at the edge seen ~12 m ahead at 13 mph; the plan braked at 3 m/s^2 and,
+        jerk-limited releasing the brake, fell to 0.7 mph against a 4.5 mph pass speed."""
+        pl = RoutePlanner(self.route, [], PlannerConfig(max_speed_mps=8.9))
+        person = (40.0, -1.77, -1.9 + 0.85, 0.6, 0.6, 'person', 0.8, 0.0, 1.7)
+        self.lead(pl, [person], s_ego=26.0)
+        self.assertEqual([e['v'] for e in pl.edge_passes], [2.0])
+        p = pl.plan(26.0, 0.0, 5.9, None)                                    # 13 mph, front bumper ~12 m from it
+        v = np.asarray(p['v'])[np.asarray(p['s']) < 40.0 + 2.2 + 1.0]
+        self.assertGreater(v.min(), 2.0 - 0.1)                               # slows to its pass speed, not below
+
+    def test_corridor_edge(self):
+        pl = RoutePlanner(self.route, [], PlannerConfig(max_speed_mps=8.9))
+        self.lead(pl, [self.car(40.0, 2.65)])                             # inner edge at the corridor's 1.6 m: 0.7 m
+        self.assertAlmostEqual(pl.edge_passes[0]['v'], 2.2 + 3.0 * 0.2, places=2)   # 6.3 mph, the most in practice
+        far = RoutePlanner(self.route, [], PlannerConfig(max_speed_mps=8.9))
+        self.assertIsNone(self.lead(far, [self.car(40.0, 3.5)]))          # outside the corridor: not an obstacle at all
+        self.assertEqual(far.edge_passes, [])
+
+    def test_car_in_the_path_is_still_a_stop(self):
+        for y in (1.57, 1.12):                                            # the 560 m and 907 m cars
+            pl = RoutePlanner(self.route, [], PlannerConfig())
+            self.assertIsNotNone(self.lead(pl, [self.car(40.0, y, width=1.9 if y > 1.5 else 2.0)]))
+            self.assertEqual(pl.edge_passes, [])
+
+    def test_too_close_for_a_door_is_a_stop(self):
+        pl = RoutePlanner(self.route, [], PlannerConfig())
+        self.assertIsNotNone(self.lead(pl, [self.car(40.0, 2.35)]))       # 0.40 m: under the 0.5 m margin
+
+    def test_moving_car_is_not_passed(self):
+        pl = RoutePlanner(self.route, [], PlannerConfig())
+        lead = self.lead(pl, None, frames=20, step=lambda k: [self.car(40.0 + 0.4 * k, 2.53)])   # 8 m/s along the lane
+        self.assertEqual(pl.edge_passes, [])
+        self.assertIsNotNone(lead)
+
+    def test_option_off(self):
+        pl = RoutePlanner(self.route, [], PlannerConfig(edge_pass_vehicle_max_mps=0.0))
+        self.assertIsNotNone(self.lead(pl, [self.car(40.0, 2.53)]))
 
 
 class SpeedZoneTest(unittest.TestCase):
@@ -264,6 +383,118 @@ class TrafficLightTest(unittest.TestCase):
         pl2.update_signals(93.0, 0.0, 3.0)  # a red that goes out of view: still a stop
         self.assertTrue(pl2.signals[0]['target'])
 
+    # Stop point 97.15 (line 100). 2026-11-30, signal 3: the car stopped 1.2 m past the stop point and the plan,
+    # treating the light as passed, drove on into the intersection.
+    def approach(self, pl, colour, s_end, t0=0.0):
+        """Drive up to s_end seeing `colour` (None: no observations, unknown), slowing to a stop there."""
+        for k, s in enumerate(list(np.arange(60.0, s_end, 0.5)) + [s_end]):
+            t = t0 + k * 0.05
+            if colour is not None:
+                pl.observe_light(7, colour, t)
+            pl.update_signals(float(s), 0.0 if s >= s_end - 1e-6 else 3.0, t)
+        return t0 + k * 0.05
+
+    def test_overshoot_on_red_still_holds(self):
+        pl = self.planner()
+        self.approach(pl, 'red', 97.15 + 1.2)
+        self.assertTrue(pl.signals[0]['target'])
+        self.assertFalse(pl.signals[0]['committed'])
+        p = pl.plan(97.15 + 1.2, 0.0, 0.0, None)
+        self.assertLess(max(p['v']), 0.05)                     # stays stopped past the stop point, no creeping on
+        self.assertEqual(p['stop'][1], 'traffic_light')
+
+    def test_overshoot_on_unknown_holds(self):
+        """No light detector running (the 2026-11-30 drive): unknown is a stop within the zone, past the point too."""
+        pl = self.planner()
+        self.approach(pl, None, 97.15 + 1.2)
+        self.assertTrue(pl.signals[0]['target'])
+
+    def test_overshoot_hold_ends(self):
+        pl = self.planner()
+        t = self.approach(pl, 'red', 97.15 + 1.2)
+        pl.observe_light(7, 'red', t + .05); pl.observe_light(7, 'red', t + .1)
+        pl.update_signals(97.15 + 5.5, 0.0, t + .1)             # past light_overshoot_m: in the intersection, clear it
+        self.assertFalse(pl.signals[0]['target'])
+
+    def test_green_after_overshoot_goes(self):
+        pl = self.planner()
+        t = self.approach(pl, 'red', 97.15 + 1.2)
+        self.see(pl, 'green', t + 3.0, 97.15 + 1.2, 0.0)
+        self.assertFalse(pl.signals[0]['target'])
+
+    def test_crossed_on_green_is_committed(self):
+        """Entered on green, then stopped in a queue 2 m past the stop point as the light turns red: not held."""
+        pl = self.planner()
+        t = self.approach(pl, 'green', 97.15 + 2.0)
+        self.assertTrue(pl.signals[0]['committed'])
+        self.see(pl, 'red', t + 3.0, 97.15 + 2.0, 0.0)
+        self.assertFalse(pl.signals[0]['target'])
+
+    def test_driving_through_an_unseen_light_is_committed(self):
+        """2026-11-30 second drive: lights 1 and 2 never seen (unknown = stop), driven through on green at 13 and
+        17 mph; the plan must not brake in the intersection."""
+        pl = self.planner()
+        for k, s in enumerate(np.arange(90.0, 103.0, 0.3)):
+            pl.update_signals(float(s), 6.0, k * 0.05)          # 13 mph through the line, no observations
+        self.assertTrue(pl.signals[0]['committed'])
+        self.assertFalse(pl.signals[0]['target'])
+
+    def test_commitment_rearms_next_lap(self):
+        pl = self.planner()
+        t = self.approach(pl, 'green', 97.15 + 2.0)
+        pl.update_signals(20.0, 3.0, t + 60.0)                  # back before the light (next lap)
+        self.assertIsNone(pl.signals[0]['committed'])
+        self.approach(pl, 'red', 97.15 + 1.2, t + 61.0)
+        self.assertTrue(pl.signals[0]['target'])
+
+    # Sudden red (2026-11-30 fourth drive, signal 1): green, then ~1.1 s of red from one head 16 m before the stop point
+    # at 8.8 m/s (20 mph), then green again; the plan braked at 4 m/s^2.
+    def drive_through(self, pl, colours, v=8.8, s0=40.0, dt=0.05):
+        """colours(t) -> colour seen at time t (None: nothing); drives at v from s0. Returns [(s, target)]."""
+        out = []
+        for k in range(int(10.0 / dt)):
+            t, s = k * dt, s0 + v * k * dt
+            c = colours(t, s)
+            if c is not None:
+                pl.observe_light(7, c, t)
+            pl.update_signals(s, v, t)
+            out.append((s, pl.signals[0]['target']))
+            if s > 110:
+                break
+        return out
+
+    def test_short_red_after_green_is_ignored(self):
+        pl = self.planner()
+        red = lambda t, s: 'red' if 97.15 - 16.0 <= s < 97.15 - 6.0 else 'green'      # ~1.1 s of red, no yellow
+        self.assertFalse(any(tg for _, tg in self.drive_through(pl, red)))
+
+    def test_late_red_after_green_is_driven_through(self):
+        pl = self.planner()
+        red = lambda t, s: 'red' if s >= 97.15 - 16.0 else 'green'                     # stays red from 16 m
+        trace = self.drive_through(pl, red)
+        self.assertFalse(any(tg for _, tg in trace))                                     # 1 s later: needs > 3 m/s^2
+        self.assertTrue(pl.signals[0]['sudden'])
+
+    def test_red_after_green_far_away_still_stops(self):
+        pl = self.planner()
+        red = lambda t, s: 'red' if s >= 97.15 - 45.0 else 'green'                     # a missed yellow, seen early
+        trace = self.drive_through(pl, red, s0=20.0)
+        on = [s for s, tg in trace if tg]
+        self.assertTrue(on)                                                              # it stops for it
+        self.assertLess(on[0] - (97.15 - 45.0), 8.8 * 1.35)                              # majority filter (~0.25 s) + 1 s
+
+    def test_red_after_yellow_is_immediate(self):
+        pl = self.planner()
+        seq = lambda t, s: 'green' if s < 50 else ('yellow' if s < 60 else 'red')
+        trace = self.drive_through(pl, seq, v=4.0, s0=40.0)
+        first_red = next(s for s, tg in trace if s >= 60.0 + 4.0 * 0.1)
+        self.assertTrue(dict(trace)[first_red] or any(tg for s, tg in trace if 60.0 <= s < 60.6))
+
+    def test_red_from_unknown_is_immediate(self):
+        pl = self.planner(unknown_light='go')
+        self.see(pl, 'red', 0.0, 60.0, 8.0)
+        self.assertTrue(pl.signals[0]['target'])
+
     def test_map_signals(self):
         if not (MAP / 'hdmap/hdmap3d_enu.json').exists():
             self.skipTest('no aligned HD map')
@@ -281,6 +512,75 @@ class TrafficLightTest(unittest.TestCase):
         for seed in range(3):
             _, _, m = run_episode(('light_red', seed, opts))
             self.assertEqual(m['red_runs'], 0)
+
+
+class StopYieldTest(unittest.TestCase):
+    """The T-junction after stop sign 0 (route 122 m, 2026-12-02): full stop, then wait for the main road both ways."""
+    def setUp(self):
+        if not (MAP / 'hdmap/hdmap3d_enu.json').exists():
+            self.skipTest('no aligned HD map')
+        self.route = Route(MAP / 'gps_alignment/trajectory_enu.csv')
+        cfg = PlannerConfig()
+        self.pl = RoutePlanner(self.route, load_stops(self.route, MAP, cfg), cfg)
+        self.pl.left_turns = load_left_turns(self.route, MAP, cfg)
+        self.lt = next(lt for lt in self.pl.left_turns if lt.get('kind') == 'stop')
+        self.stop = next(st for st in self.pl.stops if st['id'] == self.lt['stop_id'])
+
+    def car_on(self, lane, before_crossing_m, t, speed=10.0):
+        c = next(c for c in self.lt['crossings'] if c['lane'] == lane)
+        d = c['d_c'] - before_crossing_m + speed * t
+        j = int(np.searchsorted(c['cum'], d))
+        p, q = c['path'][max(j - 1, 0)], c['path'][min(j, len(c['path']) - 1)]
+        h = math.atan2(q[1] - p[1], q[0] - p[0])
+        x, y = np.interp(d, c['cum'], c['path'][:, 0]), np.interp(d, c['cum'], c['path'][:, 1])
+        return (float(x), float(y), 0.0, 4.6, 1.85, 'car', 0.8, h)
+
+    def run_stopped(self, objs_at, seconds):
+        s = self.stop['stop_s']
+        for k in range(int(seconds / 0.05)):
+            t = k * 0.05
+            self.pl.update_stops(s, 0.0, t)
+            self.pl.lead_vehicle(t, objs_at(t), s, now=t, v_ego=0.0)
+            self.pl.update_left_turns(s, t, 0.0)
+        return s
+
+    def test_lanes_are_both_ways_of_the_main_road(self):
+        self.assertEqual(self.lt['wait_s'], self.stop['stop_s'])  # waits at the stop line, not inside
+        self.assertEqual({c['lane'] for c in self.lt['crossings']}, {166, 167, 168, 169})
+
+    def test_waits_for_a_car_from_the_left(self):
+        s = self.run_stopped(lambda t: [self.car_on(168, 45.0, t)], 3.0)  # past the 2 s full stop, car 15 m off at 3 s
+        self.assertEqual(self.stop['state'], 'released')
+        self.assertEqual(self.lt['state'], 'yield')
+        self.assertLess(max(self.pl.plan(s, 0.0, 0.0, None)['v']), 0.05)  # held at the line
+
+    def test_waits_for_a_car_from_the_right(self):
+        self.run_stopped(lambda t: [self.car_on(166, 45.0, t)], 3.0)
+        self.assertEqual(self.lt['state'], 'yield')
+
+    def test_goes_when_nothing_comes(self):
+        s = self.run_stopped(lambda t: [], 3.5)
+        self.assertEqual(self.lt['state'], 'clear')
+        self.assertGreater(self.pl.plan(s, 0.0, 0.0, None)['v'][20], 0.5)  # moving off
+
+    def test_car_seen_after_going_stops_it_before_the_crossing_not_at_the_line(self):
+        s = self.run_stopped(lambda t: [], 3.5) + 3.0  # went: 3 m past the line, then a car shows up on the main road
+        for k in range(10):
+            t = 3.5 + k * 0.05
+            self.pl.lead_vehicle(t, [self.car_on(168, 40.0, k * 0.05)], s, now=t, v_ego=2.0)
+            self.pl.update_left_turns(s, t, 2.0)
+        self.assertEqual(self.lt['state'], 'yield')
+        p = self.pl.plan(s, 0.0, 2.0, None)
+        self.assertLess(float(p['s'][-1]), self.lt['inner_wait_s'] + 0.3)  # stops before the first crossing
+
+    def test_committed_past_the_last_place_to_stop(self):
+        self.run_stopped(lambda t: [], 3.5)
+        s = self.lt['inner_wait_s'] + 1.0
+        for k in range(10):
+            t = 3.5 + k * 0.05
+            self.pl.lead_vehicle(t, [self.car_on(168, 30.0, k * 0.05)], s, now=t, v_ego=3.0)
+            self.pl.update_left_turns(s, t, 3.0)
+        self.assertEqual(self.lt['state'], 'clear')  # never stops in the crossing lanes
 
 
 class SimulationTest(unittest.TestCase):

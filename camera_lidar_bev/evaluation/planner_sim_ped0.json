@@ -1,0 +1,3718 @@
+{
+ "label": "ped0",
+ "config": {
+  "max_speed_mps": 4.4704,
+  "max_accel_mps2": 1.0,
+  "comfort_decel_mps2": 1.5,
+  "max_decel_mps2": 4.0,
+  "lateral_accel_mps2": 1.0,
+  "turn_lateral_accel_mps2": 1.5,
+  "turn_speed_mps": 0.0,
+  "turn_radius_m": 30.0,
+  "speed_lookahead_s": 1.0,
+  "jerk_mps3": 1.0,
+  "brake_start_decel_mps2": 0.5,
+  "final_decel_mps2": 0.8,
+  "curve_back_m": 4.0,
+  "left_turn_gap_s": 5.0,
+  "left_turn_margin_m": 2.0,
+  "left_turn_clear_s": 1.0,
+  "left_turn_extra_s": 2.0,
+  "left_turn_start_s": 1.0,
+  "left_turn_brake_mps2": 0.5,
+  "left_turn_stop_margin_m": 5.0,
+  "nudge_enabled": false,
+  "nudge_max_size_m": 1.0,
+  "nudge_still_s": 2.0,
+  "nudge_still_speed_mps": 0.3,
+  "nudge_clearance_m": 1.0,
+  "nudge_max_offset_m": 1.8,
+  "nudge_speed_mps": 2.0,
+  "nudge_ramp_m": 10.0,
+  "nudge_curb_margin_m": 0.3,
+  "ego_half_width_m": 0.9,
+  "nudge_unknown_room_m": 2.0,
+  "time_gap_s": 1.8,
+  "standstill_gap_m": 4.0,
+  "stop_margin_m": 0.5,
+  "stop_dwell_s": 2.0,
+  "corridor_half_width_m": 1.6,
+  "min_detection_score": 0.4,
+  "horizon_s": 8.0,
+  "lidar_to_front_m": 2.35,
+  "emergency_decel_mps2": 6.5,
+  "track_objects": true,
+  "conflict_horizon_s": 4.0,
+  "conflict_persist_s": 0.4,
+  "yellow_max_decel_mps2": 3.0,
+  "unknown_light": "stop",
+  "light_zone_m": 30.0,
+  "light_overshoot_m": 5.0,
+  "light_overshoot_max_mps": 2.0,
+  "light_hold_s": 2.0,
+  "light_green_carry_m": 10.0,
+  "light_green_carry_s": 8.0,
+  "lidar_height_m": 1.9,
+  "float_max_m": 0.5,
+  "fixture_filter": true,
+  "edge_margin_m": 0.3,
+  "edge_pass_base_mps": 2.5,
+  "edge_pass_gain_per_s": 8.0,
+  "edge_pass_person_mps": 0.0,
+  "edge_still_mps": 0.5,
+  "edge_toward_mps": 0.4,
+  "edge_hold_s": 1.0
+ },
+ "perception": {
+  "latency_s": 0.1,
+  "pos_std": 0.15,
+  "miss": 0.1,
+  "burst": 0.02,
+  "ghosts": 0.0
+ },
+ "episodes": 100,
+ "duration_s": 30.0,
+ "seed": 0,
+ "summary": {
+  "edge_still_ped": {
+   "episodes": 100,
+   "collisions": 0,
+   "avoidable_collisions": 0,
+   "collision_seeds": [],
+   "min_gap_m_p5": null,
+   "ttc_under_1_5s": 0,
+   "hard_brake_episodes": 13,
+   "max_decel_p95": 3.82,
+   "stops_run": 0,
+   "mean_progress_m": 65.2,
+   "passed_without_stopping": 30,
+   "stopped_before_it": 70,
+   "min_clearance_m": 0.55,
+   "clearance_under_0_5m": 0,
+   "max_offset_m": 0.0
+  },
+  "edge_ped_steps_out": {
+   "episodes": 100,
+   "collisions": 0,
+   "avoidable_collisions": 0,
+   "collision_seeds": [],
+   "min_gap_m_p5": 2.26,
+   "ttc_under_1_5s": 4,
+   "hard_brake_episodes": 12,
+   "max_decel_p95": 3.87,
+   "stops_run": 0,
+   "mean_progress_m": 42.9,
+   "passed_without_stopping": 5,
+   "stopped_before_it": 95,
+   "min_clearance_m": -0.3,
+   "clearance_under_0_5m": 4,
+   "max_offset_m": 0.0
+  }
+ },
+ "results": {
+  "edge_still_ped": [
+   {
+    "seed": 0,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.13,
+    "max_jerk": 2.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 132.26239766013384,
+    "cone": {
+     "min_clearance_m": 0.84,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.7,
+    "max_jerk": 4.9,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 25.862055938575622,
+    "cone": {
+     "min_clearance_m": 3.99,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 2,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 2.73,
+    "max_jerk": 150.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 104.74169119493291,
+    "cone": {
+     "min_clearance_m": 0.74,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 3,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.7,
+    "max_jerk": 3.5,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 48.89182596607026,
+    "cone": {
+     "min_clearance_m": 4.45,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 4,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.76,
+    "max_jerk": 10.5,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 55.40411984017362,
+    "cone": {
+     "min_clearance_m": 3.56,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 5,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.74,
+    "max_jerk": 3.8,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 38.82812775217383,
+    "cone": {
+     "min_clearance_m": 3.99,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 6,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 1.53,
+    "max_jerk": 78.2,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 35.270287861740144,
+    "cone": {
+     "min_clearance_m": 2.53,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 7,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.69,
+    "max_jerk": 26.9,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 133.08197461280082,
+    "cone": {
+     "min_clearance_m": 0.8,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 8,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.74,
+    "max_jerk": 5.4,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 32.11628400191512,
+    "cone": {
+     "min_clearance_m": 3.82,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 9,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.64,
+    "max_jerk": 2.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 94.95510084586374,
+    "cone": {
+     "min_clearance_m": 0.85,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 10,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 1.36,
+    "max_jerk": 11.9,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 49.85478026066016,
+    "cone": {
+     "min_clearance_m": 3.89,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 11,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 3.03,
+    "max_jerk": 80.0,
+    "hard_brakes": 1,
+    "stops_run": 0,
+    "progress_m": 98.76967572677948,
+    "cone": {
+     "min_clearance_m": 0.85,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 12,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 1.68,
+    "max_jerk": 51.6,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 27.503620489390045,
+    "cone": {
+     "min_clearance_m": 3.89,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 13,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.68,
+    "max_jerk": 2.8,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 95.79025189505649,
+    "cone": {
+     "min_clearance_m": 0.87,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 14,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 1.09,
+    "max_jerk": 36.6,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 46.08241085337988,
+    "cone": {
+     "min_clearance_m": 3.37,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 15,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.74,
+    "max_jerk": 4.4,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 32.82636034256723,
+    "cone": {
+     "min_clearance_m": 3.96,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 16,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.73,
+    "max_jerk": 4.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 24.11767434513814,
+    "cone": {
+     "min_clearance_m": 3.91,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 17,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.73,
+    "max_jerk": 3.6,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 40.3056247506928,
+    "cone": {
+     "min_clearance_m": 4.0,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 18,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 2.24,
+    "max_jerk": 79.9,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 32.193135154619824,
+    "cone": {
+     "min_clearance_m": 2.48,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 19,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 6.19,
+    "max_jerk": 140.1,
+    "hard_brakes": 1,
+    "stops_run": 0,
+    "progress_m": 104.4768438252135,
+    "cone": {
+     "min_clearance_m": 0.72,
+     "passed": true,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 20,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.73,
+    "max_jerk": 5.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 25.160604700365752,
+    "cone": {
+     "min_clearance_m": 3.85,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 21,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 1.69,
+    "max_jerk": 80.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 130.11103882889574,
+    "cone": {
+     "min_clearance_m": 0.89,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 22,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.96,
+    "max_jerk": 79.9,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 131.02378446949803,
+    "cone": {
+     "min_clearance_m": 0.89,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 23,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 1.17,
+    "max_jerk": 129.7,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 131.6766109604281,
+    "cone": {
+     "min_clearance_m": 0.81,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 24,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 1.3,
+    "max_jerk": 63.5,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 42.30472200882525,
+    "cone": {
+     "min_clearance_m": 2.67,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 25,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.72,
+    "max_jerk": 4.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 28.360132881936607,
+    "cone": {
+     "min_clearance_m": 3.98,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 26,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.96,
+    "max_jerk": 80.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 23.561955527682983,
+    "cone": {
+     "min_clearance_m": 3.28,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 27,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.81,
+    "max_jerk": 30.7,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 131.5346996393538,
+    "cone": {
+     "min_clearance_m": 0.72,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 28,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.74,
+    "max_jerk": 5.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 47.607374698695594,
+    "cone": {
+     "min_clearance_m": 3.96,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 29,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.73,
+    "max_jerk": 4.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 38.96997902322172,
+    "cone": {
+     "min_clearance_m": 3.96,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 30,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.07,
+    "max_jerk": 2.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 132.69709333710745,
+    "cone": {
+     "min_clearance_m": 0.82,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 31,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.71,
+    "max_jerk": 3.8,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 44.360185585999375,
+    "cone": {
+     "min_clearance_m": 3.93,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 32,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.12,
+    "max_jerk": 2.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 132.5868262822787,
+    "cone": {
+     "min_clearance_m": 0.88,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 33,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.78,
+    "max_jerk": 3.9,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 52.61652360730392,
+    "cone": {
+     "min_clearance_m": 3.65,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 34,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 1.16,
+    "max_jerk": 130.2,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 100.744372520791,
+    "cone": {
+     "min_clearance_m": 0.7,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 35,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.7,
+    "max_jerk": 3.7,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 53.53143417739341,
+    "cone": {
+     "min_clearance_m": 3.93,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 36,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.73,
+    "max_jerk": 7.5,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 52.52471953106516,
+    "cone": {
+     "min_clearance_m": 3.57,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 37,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.79,
+    "max_jerk": 4.2,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 23.193009425748073,
+    "cone": {
+     "min_clearance_m": 4.0,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 38,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.72,
+    "max_jerk": 4.6,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 46.117927286552856,
+    "cone": {
+     "min_clearance_m": 3.86,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 39,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 2.05,
+    "max_jerk": 81.6,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 128.4992391292763,
+    "cone": {
+     "min_clearance_m": 0.77,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 40,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.18,
+    "max_jerk": 2.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 133.27176032350042,
+    "cone": {
+     "min_clearance_m": 0.66,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 41,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.63,
+    "max_jerk": 4.4,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 25.236867511300716,
+    "cone": {
+     "min_clearance_m": 3.96,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 42,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.29,
+    "max_jerk": 2.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 132.45227017111085,
+    "cone": {
+     "min_clearance_m": 0.89,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 43,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.69,
+    "max_jerk": 4.2,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 21.48273446841108,
+    "cone": {
+     "min_clearance_m": 3.99,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 44,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 1.22,
+    "max_jerk": 16.1,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 95.83421674188948,
+    "cone": {
+     "min_clearance_m": 0.82,
+     "passed": true,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 45,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 4.33,
+    "max_jerk": 102.0,
+    "hard_brakes": 1,
+    "stops_run": 0,
+    "progress_m": 108.10927873588406,
+    "cone": {
+     "min_clearance_m": 0.76,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 46,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.72,
+    "max_jerk": 3.3,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 30.32604029860579,
+    "cone": {
+     "min_clearance_m": 3.96,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 47,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.76,
+    "max_jerk": 3.5,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 37.08538355018243,
+    "cone": {
+     "min_clearance_m": 4.35,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 48,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 1.07,
+    "max_jerk": 30.4,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 130.9546516504211,
+    "cone": {
+     "min_clearance_m": 0.81,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 49,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.77,
+    "max_jerk": 4.2,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 34.49072117375516,
+    "cone": {
+     "min_clearance_m": 3.98,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 50,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 3.59,
+    "max_jerk": 100.0,
+    "hard_brakes": 7,
+    "stops_run": 0,
+    "progress_m": 42.58796635227736,
+    "cone": {
+     "min_clearance_m": 1.58,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 51,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.65,
+    "max_jerk": 3.3,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 29.77449230983575,
+    "cone": {
+     "min_clearance_m": 3.89,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 52,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.07,
+    "max_jerk": 2.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 133.02477996879838,
+    "cone": {
+     "min_clearance_m": 0.87,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 53,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 3.62,
+    "max_jerk": 89.3,
+    "hard_brakes": 1,
+    "stops_run": 0,
+    "progress_m": 34.2950367190654,
+    "cone": {
+     "min_clearance_m": 2.26,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 54,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 1.09,
+    "max_jerk": 42.6,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 24.054748857771017,
+    "cone": {
+     "min_clearance_m": 3.54,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 55,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 3.29,
+    "max_jerk": 150.0,
+    "hard_brakes": 1,
+    "stops_run": 0,
+    "progress_m": 106.67066855448104,
+    "cone": {
+     "min_clearance_m": 0.76,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 56,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.72,
+    "max_jerk": 4.3,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 55.183719223303,
+    "cone": {
+     "min_clearance_m": 4.34,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 57,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.75,
+    "max_jerk": 3.8,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 50.278351819557884,
+    "cone": {
+     "min_clearance_m": 3.92,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 58,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.96,
+    "max_jerk": 80.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 29.29921452686233,
+    "cone": {
+     "min_clearance_m": 3.96,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 59,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.75,
+    "max_jerk": 4.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 24.945917587652445,
+    "cone": {
+     "min_clearance_m": 3.9,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 60,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 1.14,
+    "max_jerk": 46.7,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 23.775449488824904,
+    "cone": {
+     "min_clearance_m": 2.98,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 61,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.81,
+    "max_jerk": 31.2,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 132.7308293664762,
+    "cone": {
+     "min_clearance_m": 0.89,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 62,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.13,
+    "max_jerk": 2.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 133.42988515154423,
+    "cone": {
+     "min_clearance_m": 0.85,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 63,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.72,
+    "max_jerk": 4.3,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 27.72482420753198,
+    "cone": {
+     "min_clearance_m": 3.91,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 64,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.73,
+    "max_jerk": 4.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 23.13166699063197,
+    "cone": {
+     "min_clearance_m": 3.93,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 65,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 3.64,
+    "max_jerk": 100.0,
+    "hard_brakes": 4,
+    "stops_run": 0,
+    "progress_m": 37.21743615781327,
+    "cone": {
+     "min_clearance_m": 1.03,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 66,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 1.55,
+    "max_jerk": 144.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 96.61930014091445,
+    "cone": {
+     "min_clearance_m": 0.8,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 67,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 1.09,
+    "max_jerk": 36.7,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 38.77333615792173,
+    "cone": {
+     "min_clearance_m": 4.01,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 68,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 3.71,
+    "max_jerk": 150.0,
+    "hard_brakes": 5,
+    "stops_run": 0,
+    "progress_m": 49.62726030737531,
+    "cone": {
+     "min_clearance_m": 0.71,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 69,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.31,
+    "max_jerk": 2.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 132.69533862053328,
+    "cone": {
+     "min_clearance_m": 0.77,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 70,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.69,
+    "max_jerk": 5.2,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 32.08020275039706,
+    "cone": {
+     "min_clearance_m": 3.99,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 71,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.69,
+    "max_jerk": 3.5,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 47.45260239867693,
+    "cone": {
+     "min_clearance_m": 3.93,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 72,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.74,
+    "max_jerk": 4.5,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 29.04401934666589,
+    "cone": {
+     "min_clearance_m": 3.84,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 73,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 1.26,
+    "max_jerk": 80.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 30.249504011888064,
+    "cone": {
+     "min_clearance_m": 3.64,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 74,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.89,
+    "max_jerk": 20.6,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 44.545005253028535,
+    "cone": {
+     "min_clearance_m": 3.93,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 75,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 3.04,
+    "max_jerk": 150.0,
+    "hard_brakes": 1,
+    "stops_run": 0,
+    "progress_m": 81.0907593974625,
+    "cone": {
+     "min_clearance_m": 0.76,
+     "passed": true,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 76,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.73,
+    "max_jerk": 3.4,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 44.72943323809466,
+    "cone": {
+     "min_clearance_m": 3.92,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 77,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.96,
+    "max_jerk": 80.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 29.31649853406384,
+    "cone": {
+     "min_clearance_m": 3.92,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 78,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 1.35,
+    "max_jerk": 55.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 39.800855105671076,
+    "cone": {
+     "min_clearance_m": 3.15,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 79,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.67,
+    "max_jerk": 4.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 53.12376060903159,
+    "cone": {
+     "min_clearance_m": 3.93,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 80,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.72,
+    "max_jerk": 4.2,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 22.11247048995949,
+    "cone": {
+     "min_clearance_m": 3.94,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 81,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 1.04,
+    "max_jerk": 25.5,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 53.65409250644154,
+    "cone": {
+     "min_clearance_m": 3.29,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 82,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.22,
+    "max_jerk": 2.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 133.38123588712313,
+    "cone": {
+     "min_clearance_m": 0.86,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 83,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.96,
+    "max_jerk": 80.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 43.0078161540078,
+    "cone": {
+     "min_clearance_m": 3.78,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 84,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 6.17,
+    "max_jerk": 139.9,
+    "hard_brakes": 1,
+    "stops_run": 0,
+    "progress_m": 83.07631304979725,
+    "cone": {
+     "min_clearance_m": 0.55,
+     "passed": true,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 85,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 3.79,
+    "max_jerk": 131.6,
+    "hard_brakes": 1,
+    "stops_run": 0,
+    "progress_m": 88.02676316448314,
+    "cone": {
+     "min_clearance_m": 0.78,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 86,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 1.96,
+    "max_jerk": 128.9,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 128.83835363599388,
+    "cone": {
+     "min_clearance_m": 0.78,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 87,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.8,
+    "max_jerk": 4.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 26.844285973149567,
+    "cone": {
+     "min_clearance_m": 3.94,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 88,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.68,
+    "max_jerk": 4.2,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 44.88707669337299,
+    "cone": {
+     "min_clearance_m": 3.96,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 89,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.82,
+    "max_jerk": 27.4,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 132.60924371605392,
+    "cone": {
+     "min_clearance_m": 0.84,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 90,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.75,
+    "max_jerk": 3.8,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 38.94379447283944,
+    "cone": {
+     "min_clearance_m": 3.95,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 91,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.39,
+    "max_jerk": 2.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 133.19487656250087,
+    "cone": {
+     "min_clearance_m": 0.83,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 92,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 1.28,
+    "max_jerk": 79.6,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 129.32587068596132,
+    "cone": {
+     "min_clearance_m": 0.82,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 93,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.74,
+    "max_jerk": 4.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 36.91509271833854,
+    "cone": {
+     "min_clearance_m": 3.92,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 94,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.71,
+    "max_jerk": 4.5,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 46.10543879053475,
+    "cone": {
+     "min_clearance_m": 3.94,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 95,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.83,
+    "max_jerk": 4.5,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 28.84542845260637,
+    "cone": {
+     "min_clearance_m": 3.87,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 96,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 5.8,
+    "max_jerk": 150.0,
+    "hard_brakes": 1,
+    "stops_run": 0,
+    "progress_m": 81.5588027424634,
+    "cone": {
+     "min_clearance_m": 0.72,
+     "passed": true,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 97,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 4.85,
+    "max_jerk": 150.0,
+    "hard_brakes": 3,
+    "stops_run": 0,
+    "progress_m": 45.199480864440034,
+    "cone": {
+     "min_clearance_m": 0.75,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 98,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.73,
+    "max_jerk": 4.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 23.390936755230427,
+    "cone": {
+     "min_clearance_m": 3.92,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 99,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.86,
+    "max_jerk": 20.6,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 38.81611405999371,
+    "cone": {
+     "min_clearance_m": 3.89,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   }
+  ],
+  "edge_ped_steps_out": [
+   {
+    "seed": 1000,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.87,
+    "min_ttc_s": 3.55,
+    "max_decel": 0.7,
+    "max_jerk": 4.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 37.31538284050623,
+    "cone": {
+     "min_clearance_m": 3.87,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1001,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 2.73,
+    "min_ttc_s": 2.65,
+    "max_decel": 1.71,
+    "max_jerk": 64.3,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 28.53890340063259,
+    "cone": {
+     "min_clearance_m": 2.73,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1002,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.87,
+    "min_ttc_s": 3.52,
+    "max_decel": 0.78,
+    "max_jerk": 3.9,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 46.99767097897558,
+    "cone": {
+     "min_clearance_m": 3.87,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1003,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.89,
+    "min_ttc_s": 2.6,
+    "max_decel": 1.79,
+    "max_jerk": 62.6,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 38.12223061678776,
+    "cone": {
+     "min_clearance_m": 3.89,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1004,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.88,
+    "min_ttc_s": 2.1,
+    "max_decel": 3.16,
+    "max_jerk": 80.0,
+    "hard_brakes": 1,
+    "stops_run": 0,
+    "progress_m": 25.668065333179506,
+    "cone": {
+     "min_clearance_m": 3.87,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1005,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.85,
+    "min_ttc_s": 3.52,
+    "max_decel": 1.24,
+    "max_jerk": 26.6,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 30.906201704658514,
+    "cone": {
+     "min_clearance_m": 3.85,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1006,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.88,
+    "min_ttc_s": 3.53,
+    "max_decel": 0.76,
+    "max_jerk": 4.5,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 31.245876840266874,
+    "cone": {
+     "min_clearance_m": 3.88,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1007,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.87,
+    "min_ttc_s": 3.19,
+    "max_decel": 1.21,
+    "max_jerk": 20.3,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 43.33531273828912,
+    "cone": {
+     "min_clearance_m": 3.87,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1008,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.93,
+    "min_ttc_s": 2.21,
+    "max_decel": 2.92,
+    "max_jerk": 79.8,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 28.380331800121013,
+    "cone": {
+     "min_clearance_m": 3.93,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1009,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.93,
+    "min_ttc_s": 3.47,
+    "max_decel": 0.83,
+    "max_jerk": 15.4,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 22.511685189997692,
+    "cone": {
+     "min_clearance_m": 3.93,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1010,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.92,
+    "min_ttc_s": 3.59,
+    "max_decel": 0.68,
+    "max_jerk": 4.8,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 52.89938599141696,
+    "cone": {
+     "min_clearance_m": 3.81,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1011,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.89,
+    "min_ttc_s": 3.54,
+    "max_decel": 0.73,
+    "max_jerk": 3.8,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 28.247997438213474,
+    "cone": {
+     "min_clearance_m": 3.89,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1012,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.89,
+    "min_ttc_s": 2.74,
+    "max_decel": 1.63,
+    "max_jerk": 80.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 29.159454320826,
+    "cone": {
+     "min_clearance_m": 3.89,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1013,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.87,
+    "min_ttc_s": 3.8,
+    "max_decel": 0.71,
+    "max_jerk": 3.9,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 44.37307222822653,
+    "cone": {
+     "min_clearance_m": 3.87,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1014,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.87,
+    "min_ttc_s": 3.65,
+    "max_decel": 0.71,
+    "max_jerk": 5.8,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 52.2578258273615,
+    "cone": {
+     "min_clearance_m": 3.82,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1015,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.86,
+    "min_ttc_s": 3.5,
+    "max_decel": 0.72,
+    "max_jerk": 4.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 43.28825193062812,
+    "cone": {
+     "min_clearance_m": 3.86,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1016,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.87,
+    "min_ttc_s": 5.04,
+    "max_decel": 0.76,
+    "max_jerk": 17.1,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 33.202409573385154,
+    "cone": {
+     "min_clearance_m": 3.87,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1017,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.92,
+    "min_ttc_s": 3.77,
+    "max_decel": 0.65,
+    "max_jerk": 3.8,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 54.820274456268294,
+    "cone": {
+     "min_clearance_m": 3.92,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1018,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.86,
+    "min_ttc_s": 3.53,
+    "max_decel": 0.7,
+    "max_jerk": 3.3,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 51.3462402798649,
+    "cone": {
+     "min_clearance_m": 3.86,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1019,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.89,
+    "min_ttc_s": 3.55,
+    "max_decel": 0.94,
+    "max_jerk": 13.7,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 37.151086131799644,
+    "cone": {
+     "min_clearance_m": 3.89,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1020,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.93,
+    "min_ttc_s": 3.56,
+    "max_decel": 0.72,
+    "max_jerk": 3.9,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 23.417234588312738,
+    "cone": {
+     "min_clearance_m": 3.93,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1021,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.06,
+    "max_jerk": 2.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 131.79229559410328,
+    "cone": {
+     "min_clearance_m": 0.87,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1022,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.91,
+    "min_ttc_s": 1.79,
+    "max_decel": 3.65,
+    "max_jerk": 81.7,
+    "hard_brakes": 1,
+    "stops_run": 0,
+    "progress_m": 41.43369441227985,
+    "cone": {
+     "min_clearance_m": 3.9,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1023,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.89,
+    "min_ttc_s": 3.53,
+    "max_decel": 0.72,
+    "max_jerk": 3.2,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 52.648079564913814,
+    "cone": {
+     "min_clearance_m": 3.89,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1024,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.88,
+    "min_ttc_s": 5.4,
+    "max_decel": 0.72,
+    "max_jerk": 4.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 33.7819644304916,
+    "cone": {
+     "min_clearance_m": 3.88,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1025,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.9,
+    "min_ttc_s": 3.03,
+    "max_decel": 2.22,
+    "max_jerk": 66.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 26.476859837498978,
+    "cone": {
+     "min_clearance_m": 3.9,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1026,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.91,
+    "min_ttc_s": 3.52,
+    "max_decel": 0.74,
+    "max_jerk": 3.8,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 27.604388187022636,
+    "cone": {
+     "min_clearance_m": 3.91,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1027,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.85,
+    "min_ttc_s": 2.7,
+    "max_decel": 1.96,
+    "max_jerk": 57.7,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 40.629795984166265,
+    "cone": {
+     "min_clearance_m": 3.85,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1028,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.92,
+    "min_ttc_s": 9.07,
+    "max_decel": 0.72,
+    "max_jerk": 6.1,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 44.41819374236434,
+    "cone": {
+     "min_clearance_m": 3.92,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1029,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.88,
+    "min_ttc_s": 3.38,
+    "max_decel": 1.24,
+    "max_jerk": 37.6,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 22.539905605504032,
+    "cone": {
+     "min_clearance_m": 3.88,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1030,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.97,
+    "min_ttc_s": 1.98,
+    "max_decel": 3.26,
+    "max_jerk": 87.3,
+    "hard_brakes": 1,
+    "stops_run": 0,
+    "progress_m": 49.18309053875407,
+    "cone": {
+     "min_clearance_m": 3.97,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1031,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.86,
+    "min_ttc_s": 3.54,
+    "max_decel": 0.7,
+    "max_jerk": 4.2,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 44.019429207901794,
+    "cone": {
+     "min_clearance_m": 3.86,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1032,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.89,
+    "min_ttc_s": 3.58,
+    "max_decel": 0.68,
+    "max_jerk": 3.6,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 55.683213928985424,
+    "cone": {
+     "min_clearance_m": 3.89,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1033,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.87,
+    "min_ttc_s": 2.95,
+    "max_decel": 1.68,
+    "max_jerk": 44.1,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 53.057014497253476,
+    "cone": {
+     "min_clearance_m": 3.87,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1034,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.88,
+    "min_ttc_s": 3.54,
+    "max_decel": 0.68,
+    "max_jerk": 4.4,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 23.539274104796277,
+    "cone": {
+     "min_clearance_m": 3.87,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1035,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.83,
+    "min_ttc_s": 4.75,
+    "max_decel": 0.73,
+    "max_jerk": 3.5,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 48.503667536061414,
+    "cone": {
+     "min_clearance_m": 3.83,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1036,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.9,
+    "min_ttc_s": 3.54,
+    "max_decel": 0.69,
+    "max_jerk": 4.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 38.179653756034526,
+    "cone": {
+     "min_clearance_m": 3.9,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1037,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 1.07,
+    "min_ttc_s": 99.0,
+    "max_decel": 3.67,
+    "max_jerk": 100.0,
+    "hard_brakes": 12,
+    "stops_run": 0,
+    "progress_m": 44.949096811418315,
+    "cone": {
+     "min_clearance_m": 1.07,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1038,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 2.93,
+    "min_ttc_s": 3.83,
+    "max_decel": 1.22,
+    "max_jerk": 56.1,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 35.55514746197207,
+    "cone": {
+     "min_clearance_m": 2.93,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1039,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 0.65,
+    "min_ttc_s": 0.48,
+    "max_decel": 5.63,
+    "max_jerk": 80.0,
+    "hard_brakes": 5,
+    "stops_run": 0,
+    "progress_m": 43.432113905810525,
+    "cone": {
+     "min_clearance_m": 0.65,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1040,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.83,
+    "min_ttc_s": 1.76,
+    "max_decel": 3.42,
+    "max_jerk": 100.0,
+    "hard_brakes": 1,
+    "stops_run": 0,
+    "progress_m": 45.78022656248163,
+    "cone": {
+     "min_clearance_m": 3.83,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1041,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.89,
+    "min_ttc_s": 5.05,
+    "max_decel": 0.71,
+    "max_jerk": 4.6,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 51.74760870916066,
+    "cone": {
+     "min_clearance_m": 3.89,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1042,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.85,
+    "min_ttc_s": 3.47,
+    "max_decel": 0.72,
+    "max_jerk": 10.9,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 41.0085035021076,
+    "cone": {
+     "min_clearance_m": 3.85,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1043,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.92,
+    "min_ttc_s": 3.54,
+    "max_decel": 0.72,
+    "max_jerk": 5.8,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 34.71583302101726,
+    "cone": {
+     "min_clearance_m": 3.92,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1044,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 2.38,
+    "min_ttc_s": 1.15,
+    "max_decel": 3.94,
+    "max_jerk": 87.0,
+    "hard_brakes": 1,
+    "stops_run": 0,
+    "progress_m": 23.446262980476778,
+    "cone": {
+     "min_clearance_m": 2.36,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1045,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.87,
+    "min_ttc_s": 3.56,
+    "max_decel": 0.7,
+    "max_jerk": 4.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 46.01128595084526,
+    "cone": {
+     "min_clearance_m": 3.87,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1046,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.93,
+    "min_ttc_s": 4.11,
+    "max_decel": 0.64,
+    "max_jerk": 3.6,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 43.695910066389516,
+    "cone": {
+     "min_clearance_m": 3.78,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1047,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.2,
+    "min_ttc_s": 3.52,
+    "max_decel": 1.34,
+    "max_jerk": 53.5,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 33.02718191776228,
+    "cone": {
+     "min_clearance_m": 3.19,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1048,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.89,
+    "min_ttc_s": 3.53,
+    "max_decel": 0.72,
+    "max_jerk": 4.1,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 53.75867584896298,
+    "cone": {
+     "min_clearance_m": 3.7,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1049,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.9,
+    "min_ttc_s": 3.5,
+    "max_decel": 0.76,
+    "max_jerk": 4.1,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 48.01801839797193,
+    "cone": {
+     "min_clearance_m": 3.9,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1050,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 1.22,
+    "max_jerk": 89.6,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 126.43952944128228,
+    "cone": {
+     "min_clearance_m": 0.44,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1051,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.89,
+    "min_ttc_s": 3.64,
+    "max_decel": 0.78,
+    "max_jerk": 6.8,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 27.63071270483033,
+    "cone": {
+     "min_clearance_m": 3.75,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1052,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.87,
+    "min_ttc_s": 3.55,
+    "max_decel": 0.73,
+    "max_jerk": 3.9,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 35.404158337296224,
+    "cone": {
+     "min_clearance_m": 3.87,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1053,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.91,
+    "min_ttc_s": 3.57,
+    "max_decel": 0.73,
+    "max_jerk": 3.5,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 49.785170460485915,
+    "cone": {
+     "min_clearance_m": 3.91,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1054,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.87,
+    "min_ttc_s": 3.54,
+    "max_decel": 0.71,
+    "max_jerk": 4.4,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 37.67166474816565,
+    "cone": {
+     "min_clearance_m": 3.87,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1055,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.94,
+    "min_ttc_s": 3.55,
+    "max_decel": 0.71,
+    "max_jerk": 3.2,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 41.17960919674306,
+    "cone": {
+     "min_clearance_m": 3.94,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1056,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.2,
+    "min_ttc_s": 3.36,
+    "max_decel": 1.29,
+    "max_jerk": 34.9,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 37.624045938387326,
+    "cone": {
+     "min_clearance_m": 3.2,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1057,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 1.99,
+    "min_ttc_s": 99.0,
+    "max_decel": 3.92,
+    "max_jerk": 84.8,
+    "hard_brakes": 2,
+    "stops_run": 0,
+    "progress_m": 34.15256761683338,
+    "cone": {
+     "min_clearance_m": 1.99,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1058,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 2.81,
+    "min_ttc_s": 1.39,
+    "max_decel": 3.87,
+    "max_jerk": 83.1,
+    "hard_brakes": 1,
+    "stops_run": 0,
+    "progress_m": 38.508528015025,
+    "cone": {
+     "min_clearance_m": 2.81,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1059,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 1.98,
+    "max_jerk": 130.8,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 130.47202168216307,
+    "cone": {
+     "min_clearance_m": -0.3,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1060,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.9,
+    "min_ttc_s": 3.54,
+    "max_decel": 0.72,
+    "max_jerk": 4.2,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 53.18133825845962,
+    "cone": {
+     "min_clearance_m": 3.9,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1061,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.9,
+    "min_ttc_s": 3.54,
+    "max_decel": 0.76,
+    "max_jerk": 5.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 31.217781651420466,
+    "cone": {
+     "min_clearance_m": 3.9,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1062,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.87,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.73,
+    "max_jerk": 4.8,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 47.58112415361393,
+    "cone": {
+     "min_clearance_m": 3.87,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1063,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.91,
+    "min_ttc_s": 3.51,
+    "max_decel": 1.31,
+    "max_jerk": 34.3,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 31.23574345258612,
+    "cone": {
+     "min_clearance_m": 3.91,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1064,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.91,
+    "min_ttc_s": 3.52,
+    "max_decel": 0.75,
+    "max_jerk": 3.6,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 25.78364253123908,
+    "cone": {
+     "min_clearance_m": 3.91,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1065,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.88,
+    "min_ttc_s": 3.52,
+    "max_decel": 0.76,
+    "max_jerk": 4.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 50.4215124302674,
+    "cone": {
+     "min_clearance_m": 3.88,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1066,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.88,
+    "min_ttc_s": 2.25,
+    "max_decel": 2.81,
+    "max_jerk": 83.2,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 21.76434709165028,
+    "cone": {
+     "min_clearance_m": 3.87,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1067,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.91,
+    "min_ttc_s": 3.54,
+    "max_decel": 0.68,
+    "max_jerk": 3.2,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 20.97156360230224,
+    "cone": {
+     "min_clearance_m": 3.91,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1068,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.88,
+    "min_ttc_s": 3.55,
+    "max_decel": 0.7,
+    "max_jerk": 4.5,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 26.711260905351992,
+    "cone": {
+     "min_clearance_m": 3.88,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1069,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.92,
+    "min_ttc_s": 3.56,
+    "max_decel": 0.73,
+    "max_jerk": 5.2,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 26.327248397339872,
+    "cone": {
+     "min_clearance_m": 3.92,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1070,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.88,
+    "min_ttc_s": 3.51,
+    "max_decel": 0.7,
+    "max_jerk": 4.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 24.23295659352624,
+    "cone": {
+     "min_clearance_m": 3.88,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1071,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.91,
+    "min_ttc_s": 3.5,
+    "max_decel": 1.22,
+    "max_jerk": 28.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 28.93065185028513,
+    "cone": {
+     "min_clearance_m": 3.91,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1072,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.84,
+    "min_ttc_s": 3.51,
+    "max_decel": 0.73,
+    "max_jerk": 4.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 51.9116670162183,
+    "cone": {
+     "min_clearance_m": 3.84,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1073,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.89,
+    "min_ttc_s": 3.54,
+    "max_decel": 0.72,
+    "max_jerk": 4.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 41.80719185422896,
+    "cone": {
+     "min_clearance_m": 3.89,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1074,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.85,
+    "min_ttc_s": 3.63,
+    "max_decel": 0.7,
+    "max_jerk": 3.7,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 55.41459089713942,
+    "cone": {
+     "min_clearance_m": 3.85,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1075,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.92,
+    "min_ttc_s": 3.52,
+    "max_decel": 0.96,
+    "max_jerk": 80.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 25.347360826079466,
+    "cone": {
+     "min_clearance_m": 3.85,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1076,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.71,
+    "min_ttc_s": 3.03,
+    "max_decel": 1.15,
+    "max_jerk": 32.5,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 50.48531335546477,
+    "cone": {
+     "min_clearance_m": 3.71,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1077,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": -0.17,
+    "min_ttc_s": 99.0,
+    "max_decel": 5.67,
+    "max_jerk": 149.9,
+    "hard_brakes": 7,
+    "stops_run": 0,
+    "progress_m": 32.96976852444777,
+    "cone": {
+     "min_clearance_m": -0.17,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1078,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.84,
+    "min_ttc_s": 3.55,
+    "max_decel": 0.78,
+    "max_jerk": 4.1,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 24.892562087702572,
+    "cone": {
+     "min_clearance_m": 3.84,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1079,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.93,
+    "min_ttc_s": 3.59,
+    "max_decel": 0.69,
+    "max_jerk": 4.9,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 54.559586836023186,
+    "cone": {
+     "min_clearance_m": 3.93,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1080,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.91,
+    "min_ttc_s": 3.58,
+    "max_decel": 0.73,
+    "max_jerk": 3.6,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 40.3419272156998,
+    "cone": {
+     "min_clearance_m": 3.9,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1081,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.9,
+    "min_ttc_s": 3.52,
+    "max_decel": 0.72,
+    "max_jerk": 4.7,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 32.546731036171195,
+    "cone": {
+     "min_clearance_m": 3.79,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1082,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.91,
+    "min_ttc_s": 3.55,
+    "max_decel": 0.71,
+    "max_jerk": 3.7,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 33.83539123348805,
+    "cone": {
+     "min_clearance_m": 3.9,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1083,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.9,
+    "min_ttc_s": 3.53,
+    "max_decel": 0.77,
+    "max_jerk": 4.3,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 22.71908418803389,
+    "cone": {
+     "min_clearance_m": 3.9,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1084,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.91,
+    "min_ttc_s": 3.56,
+    "max_decel": 0.69,
+    "max_jerk": 3.6,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 44.95011562985212,
+    "cone": {
+     "min_clearance_m": 3.91,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1085,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.89,
+    "min_ttc_s": 3.57,
+    "max_decel": 0.69,
+    "max_jerk": 4.1,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 45.765380419081225,
+    "cone": {
+     "min_clearance_m": 3.89,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1086,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.85,
+    "min_ttc_s": 3.52,
+    "max_decel": 0.83,
+    "max_jerk": 4.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 48.70824663469136,
+    "cone": {
+     "min_clearance_m": 3.85,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1087,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 1.02,
+    "min_ttc_s": 0.73,
+    "max_decel": 3.93,
+    "max_jerk": 80.5,
+    "hard_brakes": 7,
+    "stops_run": 0,
+    "progress_m": 38.5437549308362,
+    "cone": {
+     "min_clearance_m": 1.0,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1088,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.77,
+    "min_ttc_s": 3.51,
+    "max_decel": 0.74,
+    "max_jerk": 6.7,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 51.33331616864069,
+    "cone": {
+     "min_clearance_m": 3.77,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1089,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.84,
+    "min_ttc_s": 3.66,
+    "max_decel": 0.71,
+    "max_jerk": 4.9,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 41.76641305049735,
+    "cone": {
+     "min_clearance_m": 3.57,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1090,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.11,
+    "max_jerk": 2.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 131.68851377642454,
+    "cone": {
+     "min_clearance_m": -0.1,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1091,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 2.59,
+    "min_ttc_s": 4.16,
+    "max_decel": 3.33,
+    "max_jerk": 69.5,
+    "hard_brakes": 1,
+    "stops_run": 0,
+    "progress_m": 40.9229178202949,
+    "cone": {
+     "min_clearance_m": 2.59,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1092,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.16,
+    "min_ttc_s": 4.33,
+    "max_decel": 1.33,
+    "max_jerk": 49.3,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 34.66867977857367,
+    "cone": {
+     "min_clearance_m": 3.16,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1093,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.89,
+    "min_ttc_s": 2.19,
+    "max_decel": 2.92,
+    "max_jerk": 81.6,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 47.64535671902286,
+    "cone": {
+     "min_clearance_m": 3.75,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1094,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.81,
+    "min_ttc_s": 4.33,
+    "max_decel": 0.71,
+    "max_jerk": 5.4,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 26.887375831041936,
+    "cone": {
+     "min_clearance_m": 3.81,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1095,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.9,
+    "min_ttc_s": 3.6,
+    "max_decel": 0.72,
+    "max_jerk": 5.7,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 31.799873158030437,
+    "cone": {
+     "min_clearance_m": 3.85,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1096,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.9,
+    "min_ttc_s": 3.53,
+    "max_decel": 1.64,
+    "max_jerk": 54.4,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 29.302793298074562,
+    "cone": {
+     "min_clearance_m": 3.89,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1097,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.88,
+    "min_ttc_s": 3.23,
+    "max_decel": 0.93,
+    "max_jerk": 25.8,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 29.390399305691574,
+    "cone": {
+     "min_clearance_m": 3.84,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1098,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 99.0,
+    "min_ttc_s": 99.0,
+    "max_decel": 0.13,
+    "max_jerk": 2.0,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 132.61585331728327,
+    "cone": {
+     "min_clearance_m": 0.55,
+     "passed": true,
+     "stopped_before": false,
+     "max_offset_m": 0.0
+    }
+   },
+   {
+    "seed": 1099,
+    "collision": 0,
+    "collision_with": null,
+    "min_gap_m": 3.92,
+    "min_ttc_s": 3.9,
+    "max_decel": 0.76,
+    "max_jerk": 5.5,
+    "hard_brakes": 0,
+    "stops_run": 0,
+    "progress_m": 40.59320779299975,
+    "cone": {
+     "min_clearance_m": 3.92,
+     "passed": false,
+     "stopped_before": true,
+     "max_offset_m": 0.0
+    }
+   }
+  ]
+ }
+}

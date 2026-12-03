@@ -105,6 +105,34 @@ class FixAndCovarianceTests(unittest.TestCase):
             with self.subTest(fields=fields):
                 self.assertFalse(GPS.decode_pvt(pvt_block(**fields))["valid_fix"])
 
+    def with_velocity(self, block, north, east, up):
+        block = bytearray(block)
+        struct.pack_into("<fff", block, 44, north, east, up)       # PVTGeodetic Vn, Ve, Vu (float32)
+        struct.pack_into("<H", block, 2, crc_hqx(block[4:], 0))
+        return bytes(block)
+
+    def test_doppler_velocity_is_decoded_east_north_up(self):
+        pvt = GPS.decode_pvt(self.with_velocity(pvt_block(mode=1), 3.0, 4.0, -.25))
+        self.assertTrue(pvt["velocity_valid"])
+        self.assertAlmostEqual(pvt["north_mps"], 3.0)
+        self.assertAlmostEqual(pvt["east_mps"], 4.0)
+        self.assertAlmostEqual(pvt["up_mps"], -.25)
+        self.assertAlmostEqual(pvt["ground_speed_mps"], 5.0)
+        report = GPS.velocity_report(pvt, 123)
+        self.assertEqual((report["valid"], report["speed_mps"], report["stamp_ns"]), (True, 5.0, 123))
+
+    def test_do_not_use_or_no_fix_velocity_is_never_reported(self):
+        for block in (self.with_velocity(pvt_block(mode=1), GPS.DNU, 1., 0.),       # float32 DNU
+                      self.with_velocity(pvt_block(mode=1), math.nan, 1., 0.),
+                      self.with_velocity(pvt_block(mode=0, latitude=GPS.DNU), 1., 1., 0.)):
+            with self.subTest():
+                pvt = GPS.decode_pvt(block)
+                self.assertFalse(pvt["velocity_valid"])
+                self.assertTrue(math.isnan(pvt["ground_speed_mps"]))
+                report = GPS.velocity_report(pvt, 1)
+                self.assertFalse(report["valid"])
+                self.assertIsNone(report["speed_mps"])
+
     def test_covariance_is_square_metres_and_reorders_north_east_up(self):
         covariance = GPS.decode_covariance(cov_block())
         self.assertTrue(covariance["valid"])

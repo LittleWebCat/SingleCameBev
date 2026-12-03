@@ -1,6 +1,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -24,6 +25,7 @@ using Status = diagnostic_msgs::msg::DiagnosticStatus;
 struct CaptureState {
   std::uint64_t frames{0};
   std::uint64_t failures{0};
+  std::uint64_t reopens{0};
   int width{0};
   int height{0};
   bool calibrated{false};
@@ -48,6 +50,9 @@ class CameraBridge final : public rclcpp::Node {
     const auto calibration_file = declare_parameter("calibration_file", "");
     max_frames_ = declare_parameter("max_frames", 0);
     stale_after_s_ = declare_parameter("stale_after_s", 1.0);
+    // A stalled stream (e.g. a UVC "Non-zero status (-75)" USB overflow) is closed and reopened once no frame has
+    // arrived for this long, and again at this interval while it stays down (0 disables).
+    reopen_after_s_ = declare_parameter("reopen_after_s", 2.0);
     bool simulation_clock = false;
     get_parameter("use_sim_time", simulation_clock);
     if (simulation_clock) {
@@ -60,6 +65,7 @@ class CameraBridge final : public rclcpp::Node {
         static_cast<std::int64_t>(width_) * height_ > 16777216 ||
         !std::isfinite(fps_) || fps_ <= 0.0 || fps_ > 1000.0 ||
         max_frames_ < 0 || !std::isfinite(stale_after_s_) || stale_after_s_ <= 0.0 ||
+        !std::isfinite(reopen_after_s_) || reopen_after_s_ < 0.0 ||
         fourcc_.size() != 4 || frame_id_.empty() || image_topic.empty() || info_topic.empty()) {
       throw std::invalid_argument("Invalid capture dimensions, FPS, fourcc, topics, frame, or freshness settings");
     }
@@ -68,20 +74,9 @@ class CameraBridge final : public rclcpp::Node {
       if (device_.empty() || device_.rfind("/dev/", 0) != 0) {
         throw std::invalid_argument("device must be an explicit /dev/video or /dev/v4l path");
       }
-      if (!capture_.open(device_, cv::CAP_V4L2)) {
+      if (!open_camera()) {
         throw std::runtime_error("Cannot open front camera " + device_ + "; check device availability, permissions, and competing capture processes");
       }
-      const int codec = cv::VideoWriter::fourcc(fourcc_[0], fourcc_[1], fourcc_[2], fourcc_[3]);
-      set_capture_property(cv::CAP_PROP_FOURCC, codec, "fourcc");
-      set_capture_property(cv::CAP_PROP_FRAME_WIDTH, width_, "width");
-      set_capture_property(cv::CAP_PROP_FRAME_HEIGHT, height_, "height");
-      set_capture_property(cv::CAP_PROP_FPS, fps_, "fps");
-      // Four buffers match the verified UVC setup; backend buffering contributes
-      // unknown capture-to-publication delay and is not exposure synchronization.
-      set_capture_property(cv::CAP_PROP_BUFFERSIZE, 4, "buffer count");
-      RCLCPP_INFO(get_logger(), "Opened %s; backend reports %.0fx%.0f at %.2f FPS",
-          device_.c_str(), capture_.get(cv::CAP_PROP_FRAME_WIDTH),
-          capture_.get(cv::CAP_PROP_FRAME_HEIGHT), capture_.get(cv::CAP_PROP_FPS));
     } else {
       RCLCPP_INFO(get_logger(), "Synthetic test images enabled; no camera device opened");
     }
@@ -99,6 +94,48 @@ class CameraBridge final : public rclcpp::Node {
   }
 
  private:
+  bool open_camera() {
+    if (!capture_.open(device_, cv::CAP_V4L2)) return false;
+    const int codec = cv::VideoWriter::fourcc(fourcc_[0], fourcc_[1], fourcc_[2], fourcc_[3]);
+    set_capture_property(cv::CAP_PROP_FOURCC, codec, "fourcc");
+    set_capture_property(cv::CAP_PROP_FRAME_WIDTH, width_, "width");
+    set_capture_property(cv::CAP_PROP_FRAME_HEIGHT, height_, "height");
+    set_capture_property(cv::CAP_PROP_FPS, fps_, "fps");
+    // Four buffers match the verified UVC setup; backend buffering contributes
+    // unknown capture-to-publication delay and is not exposure synchronization.
+    set_capture_property(cv::CAP_PROP_BUFFERSIZE, 4, "buffer count");
+    RCLCPP_INFO(get_logger(), "Opened %s; backend reports %.0fx%.0f at %.2f FPS",
+        device_.c_str(), capture_.get(cv::CAP_PROP_FRAME_WIDTH),
+        capture_.get(cv::CAP_PROP_FRAME_HEIGHT), capture_.get(cv::CAP_PROP_FPS));
+    return true;
+  }
+
+  // No frame for reopen_after_s_: close and reopen the device (restarts the UVC stream), at most once per
+  // reopen_after_s_. Runs in the capture callback, so it never races a read.
+  void reopen_if_stalled() {
+    if (source_mode_ != "camera" || reopen_after_s_ <= 0.0) return;
+    const auto now = SteadyClock::now();
+    SteadyClock::time_point last_good;
+    {
+      std::lock_guard<std::mutex> guard(state_mutex_);
+      last_good = state_.frames == 0 ? started_ : state_.last_frame;
+    }
+    const double quiet = std::chrono::duration<double>(now - last_good).count();
+    if (quiet < reopen_after_s_ ||
+        std::chrono::duration<double>(now - last_reopen_).count() < reopen_after_s_) return;
+    last_reopen_ = now;
+    {
+      std::lock_guard<std::mutex> guard(state_mutex_);
+      ++state_.reopens;
+    }
+    RCLCPP_WARN(get_logger(), "No image for %.1f s: reopening %s", quiet, device_.c_str());
+    capture_.release();
+    if (!open_camera()) {
+      RCLCPP_ERROR(get_logger(), "Reopening %s failed; trying again in %.1f s (unplug / replug the camera if this "
+          "continues)", device_.c_str(), reopen_after_s_);
+    }
+  }
+
   void set_capture_property(int property, double value, const char *name) {
     if (!capture_.set(property, value)) {
       RCLCPP_WARN(get_logger(), "Camera backend did not accept requested %s", name);
@@ -119,6 +156,7 @@ class CameraBridge final : public rclcpp::Node {
             cv::Scalar(synthetic_sequence_++ % 256, 64, 128));
       } else if (!capture_.read(image) || image.empty()) {
         capture_error("Camera read failed; no image published");
+        reopen_if_stalled();
         return;
       }
       // Capture returns a decoded buffer. This is a host receipt timestamp,
@@ -196,6 +234,7 @@ class CameraBridge final : public rclcpp::Node {
     add_value(status, "source_mode", source_mode_);
     add_value(status, "frames_published", std::to_string(snapshot.frames));
     add_value(status, "read_or_conversion_failures", std::to_string(snapshot.failures));
+    add_value(status, "reopens", std::to_string(snapshot.reopens));
     add_value(status, "calibrated", snapshot.calibrated ? "true" : "false");
     add_value(status, "timestamp_source", "host_receipt_after_read");
     add_value(status, "exposure_timestamps_available", "false");
@@ -220,14 +259,14 @@ class CameraBridge final : public rclcpp::Node {
   std::string source_mode_, device_, fourcc_, frame_id_;
   int width_{}, height_{};
   std::int64_t max_frames_{};
-  double fps_{}, stale_after_s_{};
+  double fps_{}, stale_after_s_{}, reopen_after_s_{};
   std::uint64_t synthetic_sequence_{0};
   CameraCalibration calibration_;
   // An explicit system clock preserves the stamp contract even if the node's
   // generic use_sim_time parameter is changed after startup.
   rclcpp::Clock host_clock_{RCL_SYSTEM_TIME};
   cv::VideoCapture capture_;
-  SteadyClock::time_point started_;
+  SteadyClock::time_point started_, last_reopen_{};
   CaptureState state_;
   std::mutex state_mutex_;
   rclcpp::CallbackGroup::SharedPtr capture_group_, diagnostic_group_;
@@ -239,6 +278,9 @@ class CameraBridge final : public rclcpp::Node {
 }  // namespace bev_sensor_bridge
 
 int main(int argc, char **argv) {
+  // OpenCV's V4L2 read waits 10 s for a frame by default; 2 s lets a stalled stream be reopened sooner (an explicit
+  // setting in the environment wins).
+  setenv("OPENCV_VIDEOIO_V4L_SELECT_TIMEOUT", "2", 0);
   rclcpp::init(argc, argv);
   try {
     auto node = std::make_shared<bev_sensor_bridge::CameraBridge>();

@@ -61,6 +61,9 @@ def main():
             parser.add_argument('--' + f.name.replace('_', '-'), type=lambda v: v.lower() in ('1', 'true', 'yes'), default=f.default)
         elif f.type is str:
             parser.add_argument('--' + f.name.replace('_', '-'), default=f.default)
+        elif f.type is tuple:  # stop ids: comma-separated, empty for none
+            parser.add_argument('--' + f.name.replace('_', '-'), type=lambda v: tuple(int(x) for x in v.split(',') if x.strip()),
+                                default=f.default)
         else:
             parser.add_argument('--' + f.name.replace('_', '-'), type=float, default=f.default)
     args = parser.parse_args()

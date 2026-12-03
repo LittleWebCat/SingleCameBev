@@ -36,7 +36,9 @@ bash /home/agxthor/SingleCameraBev/camera_lidar_bev/tools/run_bev_3d.sh
 | 7 | Measured-vs-planned charts | `tools/planner_plots.py` |
 | 8 | 3D BEV scene and RViz | `tools/bev_scene_markers.py`, `config/rviz/bev_planning_3d.rviz` |
 
-Options: `--no-plots`, `--lanes` (route-following prediction instead of the HD map lanes), `--map`, and
+Options: `--plots` (the measured-vs-planned charts) and `--map-view` (the GPS vs LiDAR localization window), both
+off by default; RViz and the speed monitor ([`tools/speed_monitor.py`](../tools/speed_monitor.py), read-only) open by
+default, `--no-speed-monitor` leaves the monitor out; `--lanes` (route-following prediction instead of the HD map lanes), `--map`, and
 `--tracker`: also start the Pure Pursuit path tracker on the localization poses (`bev_path_tracking`,
 [`config/tracking/pure_pursuit.yaml`](../config/tracking/pure_pursuit.yaml), see [path tracking](path_tracking.md)). It
 publishes `/camera_lidar_bev/path_tracking/status` (`steering_rad` road-wheel angle, `target_speed_mps`), the input the
@@ -175,8 +177,15 @@ On the package's sample clip (184 confident reference boxes):
   - **Priority:** the detector runs on the GPU's highest-priority stream.
   - **Accuracy:** on the 2026-10-10 drive 99.9 % of the boxes are within 1 cm of the TensorRT encoder's.
   - **Fallback:** `--no-triton` uses PyTorch, the TensorRT encoder and the FP32 canvas.
-  - **Live per scan:** parse and place 2, input 1, pillars 2, encoder 1, 2D network 5, decode 2 ms. The 2D
-    network is the biggest remaining part; INT8/FP8 on the tensor cores would need calibration and an accuracy check.
+  - **Decoding all boxes at once:** heatmap cells above the threshold are gathered on the GPU in one pass, then
+    circle NMS and the conversion to the sensor frame are vectorised. The box lists are identical to the package's
+    decode in 100 of 100 drive scans, and it takes about 1 ms for ~20 boxes (6.6 ms in the package), whatever the box
+    count. On the car (22-33 boxes per scan) decoding had taken 6-7 ms.
+  - **Live per scan:** parse and place 2, input 1, pillars 2, encoder 1, 2D network 5, decode 1-3 ms.
+  - **Without locked clocks** (after every reboot until `sudo jetson_clocks` is run again) the same test takes
+    19-20 ms.
+  - **Biggest remaining part:** the 2D network. INT8/FP8 on the tensor cores would need calibration and an accuracy
+    check.
 - **GPU load:** `--ft-max-rate 10` runs the network on every other scan and halves its GPU use; every scan still
   enters the sweeps.
 - **Speed with these settings:** 18 ms per scan at a 0.5 threshold. It was 37 ms before the GPU kernels, with
@@ -357,6 +366,58 @@ It writes `MAP/roadside_clutter.json`, read by the live planner at start. From t
 planner wanted to stop for something you drove past went from 169 / 105 / 146 to 83 / 23 / 50 (the rest: a barrier
 box 0.2 m beyond the car's side, kept a stop, and objects seen on one loop only). Detections have no box height in
 the simulator, so the floating test only acts on the car and on recorded drives.
+
+### No sudden stops for still small objects (2026-12-02)
+
+Between the last traffic light (route 621 m) and the last stop sign (763 m), the plan braked at 4-6.5 m/s^2 for false
+`person` / cone boxes 0.1-0.5 m beside the car's side, between it and the parked cars. The operator has the e-stop, so:
+- **Still small objects in the path** (cones, barriers, bikes, people standing still) are braked for at most
+  `still_small_max_decel_mps2` (1.5 m/s^2), never with the 4 m/s^2 follow braking or the 6.5 m/s^2 emergency braking.
+  "Still" means within `still_small_moved_m` (1 m) of where the object was first seen and slower than
+  `still_small_speed_mps` (1 m/s). Seen early, the car eases to a stop; seen too late for that, it does not stop.
+  Vehicles, anything moving, and crossing or cut-in objects keep full braking. `--still-small-max-decel-mps2 0` turns
+  this off.
+- **Slowing to the pass speed** of roadside clutter beside the path is comfortable too (at most 1.5 m/s^2), like
+  curves and speed zones.
+
+Replay of the recorded drives (open loop, 621-763 m), plans braking harder than 2.5 m/s^2: 118 -> 6, 165 -> 73 and
+30 -> 26. Simulation, 40
+episodes each: a person standing beside the path, hard-brake episodes 6 -> 0; **a person stepping out in front of the
+car, collisions 2 -> 5** (1 avoidable). This is the cost of relying on the operator's e-stop. Cones and people stopping
+in the lane are still stopped for (0 collisions).
+- **Oncoming vehicles passing beside the path** are not obstacles: moving towards the car along the road faster than
+  `oncoming_min_mps` (1 m/s), not heading for the path, inner edge at least `oncoming_margin_m` (0.1 m) beyond the
+  car's side. Big vehicles' boxes are 0.3-0.6 m too wide close by; a bus read 3.2 m. In the narrow street at
+  644-684 m, oncoming buses, trucks and cars 2.4-2.8 m left of the route had counted as stopped objects and braked the
+  plan at 6.5 m/s^2. Head-on in the car's own path, or turning across it, is still a stop.
+  - **Replay, 2026-12-02 18:54 drive, 621-763 m:** hard-brake plans 145 -> 21, the hardest 6.5 -> 4.0 m/s^2.
+  - **Simulation:** identical results in all 8 vehicle scenarios.
+  - `--oncoming-min-mps 0` turns it off.
+
+### T-junction at stop sign 0: wait for the main road both ways (2026-12-02)
+
+After stop sign 0 (route 122 m) the route turns left onto the main road. The left-turn yield there only watched lane
+167 (cars turning into your road), from a point 14 m past the stop line. Now, for the stops in `stop_yield_stops`
+(default: stop 0):
+- **Full stop, then wait:** after the full stop (`stop_dwell_s`), the car stays at the line while a vehicle on any
+  lane of the junction that does not go its own way is in or next to its crossing, or will reach it within the time
+  the car needs to get through from a standstill (about 10 s here). That covers the main road from the left (lanes
+  168, 169), from the right (166, the lane you join) and cars turning in (167).
+- **Go:** once those lanes have been clear for `left_turn_clear_s` (1 s).
+- **A car seen only after it went:** stops it at the last safe place before the first crossing (the old waiting
+  point, 136 m), never in the crossing lanes. Past that point it is committed.
+
+Simulation, new scenario `intersection_cross_traffic` (a main-road car at 15-30 mph from either side, 40 episodes):
+collisions 5 -> **0**, waited for the car 1 -> 21 times, 95th-percentile braking 5.7 -> 3.2 m/s^2. The oncoming
+intersection scenarios still have 0 collisions.
+
+Limits:
+- **Detection range:** the car only waits for what is detected. The simulation sees 60 m and the fine-tuned detector
+  76.8 m, so a car faster than about 30 mph can still appear only after the car went; it then stops before the first
+  crossing.
+- **Parked cars:** a vehicle parked on the main road within 12 m before its crossing counts as blocking, as for left
+  turns.
+- **Turning it off:** `--stop-yield-stops=` (empty) gives back the old behaviour.
 
 ### Left turns across oncoming traffic
 

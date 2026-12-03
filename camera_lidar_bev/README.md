@@ -31,7 +31,7 @@ bash camera_lidar_bev/tools/run_bev_3d.sh
 It starts the Ouster LiDAR at 1024x20 (20 Hz), map localization (and waits for `localized`: start on or near the
 mapped route), CenterPoint, the RViz bridge, object prediction, the route planner with recording
 (`data/drive_<UTC>/`), the charts, the HD map and the 3D view, reusing anything already running; Ctrl+C stops what
-it started (`--no-plots` skips the charts). Measured with everything running: LiDAR 20 Hz, localization 18 Hz,
+it started (the charts only with `--plots`, the GPS vs LiDAR localization window only with `--map-view`). Measured with everything running: LiDAR 20 Hz, localization 18 Hz,
 3D boxes 17 Hz, about 5 ms per plan. See the [live 3D BEV guide](docs/live_3d_planning.md) for the details.
 
 What runs in it (all rule-based, see the guide):
