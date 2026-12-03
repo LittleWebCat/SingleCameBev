@@ -8,7 +8,16 @@ third_party/
 video.mkv
 yolo*.onnx
 yolo*.pt
+/models/*
+# Shared trained models (weights and ONNX via Git LFS, see .gitattributes); GPU-specific engines stay local.
+!/models/centerpoint_pillar_ft/
+!/models/tlnet/
+/models/**/engines/
+/models/**/__pycache__/
+/models/tlnet/*.log
+/models/tlnet/*.engine
 models/
+!/models/
 models/*.engine
 models/*.onnx
 models/*.pt

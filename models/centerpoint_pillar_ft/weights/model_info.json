@@ -1,0 +1,71 @@
+{
+ "CLASSES": [
+  "car",
+  "truck",
+  "construction_vehicle",
+  "bus",
+  "trailer",
+  "barrier",
+  "motorcycle",
+  "bicycle",
+  "pedestrian",
+  "traffic_cone"
+ ],
+ "holdout": [],
+ "iters": 5460,
+ "epochs": 10,
+ "lr": 0.0002,
+ "range": 76.8,
+ "max_voxels": 200000,
+ "ground_normalize": true,
+ "labels": "/home/adas/Desktop/ImageNetTraining/lidar_det_test/out/pseudo/labels.jsonl",
+ "wise_alpha": 0.5,
+ "finetuned": "/home/adas/Desktop/ImageNetTraining/lidar_det_test/out/ft/all/model.pth",
+ "source_checkpoint": "/home/adas/Desktop/ImageNetTraining/lidar_det_test/out/ft/all_wise05/model.pth",
+ "half_range": 76.8,
+ "voxel": [
+  0.2,
+  0.2,
+  8.0
+ ],
+ "max_points": 20,
+ "max_pillars": 200000,
+ "grid": 768,
+ "classes": [
+  "car",
+  "truck",
+  "construction_vehicle",
+  "bus",
+  "trailer",
+  "barrier",
+  "motorcycle",
+  "bicycle",
+  "pedestrian",
+  "traffic_cone"
+ ],
+ "tasks": [
+  [
+   "car"
+  ],
+  [
+   "truck",
+   "construction_vehicle"
+  ],
+  [
+   "bus",
+   "trailer"
+  ],
+  [
+   "barrier"
+  ],
+  [
+   "motorcycle",
+   "bicycle"
+  ],
+  [
+   "pedestrian",
+   "traffic_cone"
+  ]
+ ],
+ "recommended_score_threshold": 0.5
+}

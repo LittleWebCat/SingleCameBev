@@ -1,0 +1,30 @@
+CenterPoint-FT (models/centerpoint_pillar_ft, fine-tuned on this rig) vs the default CenterPoint - offline, 2026-11-29
+Data: data/sweeps_20261010 (2026-10-10 drive, 1680 scans at 10 Hz). The map local_gps_recording_002 was built from this
+drive; its poses are taken to ENU with gps_alignment/alignment.json, road heights from MAP/ground_z_enu.npz.
+CenterPoint-FT: tools/centerpoint_ft_detector.py (CenterPointFT class), 5 sweeps (0.5 s at 10 Hz, as trained at 20 Hz
+with 10), FP32 pillar encoder, FP16 2D network. Default: the C++ detector, 3 sweeps, front window (forward_shift 19.2 m,
+compress_from 32 m; evaluation/centerpoint_front_window_001.txt). Class thresholds of the default config applied to
+both (car 0.30, truck 0.40, bus 0.45, trailer / construction 0.50); FT also at its own 0.5.
+Same checks as centerpoint_front_window_001.txt (no ground truth; the centred +-51.2 m default model close up is the
+reference, which favours the default model). Vehicles within 30 m to the side.
+
+                                 found 10-30 / 30-51 / 51-60 / 60-70 m    confirmed 10-30 / 30-51 / 51-60 / 60-70 m
+default, front window            73 / 71 / 56 / 46 %                      81 / 75 / 61 / 52 %
+FT, score 0.5                    71 / 67 / 45 / 35 %                      86 / 85 / 79 / 75 %
+FT, score 0.3 (class thresholds) 77 / 74 / 58 / 49 %                      82 / 74 / 68 / 64 %
+
+Vehicles seen in the scans before and after (by forward range -51..-32 / -32..0 / 0..30 / 30..51 / 51..60 / 60..70 m):
+default, front window            - / 71 / 76 / 67 / 60 / 54 %
+FT, score 0.5                    80 / 87 / 88 / 89 / 70 / 76 %
+FT, score 0.3                    78 / 84 / 87 / 79 / 78 / 79 %
+FT time per scan (offline, 5 sweeps of ~235k points): 37 ms median at 0.5, 42 ms at 0.3.
+
+Sample clip (models/centerpoint_pillar_ft/samples, 184 confident reference boxes), through ROS at 20 Hz on the Thor:
+map road-height grid 162 found / 8 extra; pose one scan late (as live) 155 / 14; 19 scans/s, 43-46 ms received -> boxes.
+Update (same day): input points and pillars by Triton kernels (tools/centerpoint_ft_kernels.py, bit-identical to the
+package's build_input_torch + Voxelizer on the sample clip in all 29 scans, with and without road heights and poses):
+29 ms per scan at 0.5 on this drive (was 37), the same boxes in all 1680 scans.
+Update 2 (same day): pillar encoder + BEV scatter in one Triton kernel (FP32 math, FP16 channel-last canvas, the 2D
+network built with an HWC8 input): 18 ms per scan on this drive (the TensorRT encoder path 41 ms in the same session);
+19931 / 19946 boxes within 1 cm of the TensorRT encoder path (vehicles 12319 / 12326, beyond 51 m 1223 / 1224).
+Sample clip: 162 / 184 found, 7 extra (8 before).

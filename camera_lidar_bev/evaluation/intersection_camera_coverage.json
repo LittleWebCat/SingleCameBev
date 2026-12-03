@@ -1,0 +1,190 @@
+{
+ "rig": "/home/agxthor/SingleCameraBev/camera_lidar_bev/config/calibration/rig_20261125",
+ "min_px_at_640": 10.0,
+ "car_height_m": 1.5,
+ "note": "farthest distance from the intersection centre at which an approaching car is visible",
+ "intersections": [
+  {
+   "intersection": 0,
+   "route_s": 125,
+   "type": "4-way",
+   "view": "route approach",
+   "route_action": "left turn",
+   "approaches": {
+    "right": {
+     "front_narrow": 15,
+     "front_wide": 40,
+     "front_left": 0,
+     "front_right": 75,
+     "lidar": 59
+    },
+    "left": {
+     "front_narrow": 0,
+     "front_wide": 19,
+     "front_left": 60,
+     "front_right": 0,
+     "lidar": 42
+    },
+    "opposite (ahead)": {
+     "front_narrow": 117,
+     "front_wide": 11,
+     "front_left": 9,
+     "front_right": 0,
+     "lidar": 33
+    }
+   }
+  },
+  {
+   "intersection": 1,
+   "route_s": 264,
+   "type": "T",
+   "view": "route approach",
+   "route_action": "straight",
+   "approaches": {
+    "opposite (ahead)": {
+     "front_narrow": 119,
+     "front_wide": 14,
+     "front_left": 0,
+     "front_right": 0,
+     "lidar": 35
+    },
+    "left": {
+     "front_narrow": 0,
+     "front_wide": 17,
+     "front_left": 61,
+     "front_right": 0,
+     "lidar": 43
+    }
+   }
+  },
+  {
+   "intersection": 1,
+   "route_s": 264,
+   "type": "T",
+   "view": "waiting on the side road (stem)",
+   "route_action": "straight",
+   "approaches": {
+    "left": {
+     "front_narrow": 0,
+     "front_wide": 18,
+     "front_left": 71,
+     "front_right": 0,
+     "lidar": 51
+    },
+    "right": {
+     "front_narrow": 0,
+     "front_wide": 22,
+     "front_left": 0,
+     "front_right": 70,
+     "lidar": 51
+    }
+   }
+  },
+  {
+   "intersection": 2,
+   "route_s": 401,
+   "type": "4-way",
+   "view": "route approach",
+   "route_action": "left turn",
+   "approaches": {
+    "left": {
+     "front_narrow": 0,
+     "front_wide": 36,
+     "front_left": 63,
+     "front_right": 0,
+     "lidar": 49
+    },
+    "right": {
+     "front_narrow": 9,
+     "front_wide": 34,
+     "front_left": 0,
+     "front_right": 69,
+     "lidar": 52
+    },
+    "opposite (ahead)": {
+     "front_narrow": 114,
+     "front_wide": 8,
+     "front_left": 0,
+     "front_right": 0,
+     "lidar": 30
+    }
+   }
+  },
+  {
+   "intersection": 3,
+   "route_s": 625,
+   "type": "4-way",
+   "view": "route approach",
+   "route_action": "left turn",
+   "approaches": {
+    "left": {
+     "front_narrow": 0,
+     "front_wide": 21,
+     "front_left": 64,
+     "front_right": 0,
+     "lidar": 47
+    },
+    "opposite (ahead)": {
+     "front_narrow": 119,
+     "front_wide": 14,
+     "front_left": 0,
+     "front_right": 0,
+     "lidar": 35
+    },
+    "right": {
+     "front_narrow": 9,
+     "front_wide": 30,
+     "front_left": 0,
+     "front_right": 73,
+     "lidar": 55
+    }
+   }
+  },
+  {
+   "intersection": 4,
+   "route_s": 768,
+   "type": "T",
+   "view": "route approach",
+   "route_action": "straight",
+   "approaches": {
+    "opposite (ahead)": {
+     "front_narrow": 120,
+     "front_wide": 15,
+     "front_left": 0,
+     "front_right": 0,
+     "lidar": 36
+    },
+    "left": {
+     "front_narrow": 0,
+     "front_wide": 17,
+     "front_left": 64,
+     "front_right": 0,
+     "lidar": 45
+    }
+   }
+  },
+  {
+   "intersection": 4,
+   "route_s": 768,
+   "type": "T",
+   "view": "waiting on the side road (stem)",
+   "route_action": "straight",
+   "approaches": {
+    "right": {
+     "front_narrow": 0,
+     "front_wide": 21,
+     "front_left": 0,
+     "front_right": 71,
+     "lidar": 51
+    },
+    "left": {
+     "front_narrow": 0,
+     "front_wide": 18,
+     "front_left": 71,
+     "front_right": 0,
+     "lidar": 51
+    }
+   }
+  }
+ ]
+}
