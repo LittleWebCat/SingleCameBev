@@ -15,7 +15,7 @@ from rclpy.node import Node
 from rclpy.qos import QoSProfile,ReliabilityPolicy,DurabilityPolicy
 from std_msgs.msg import String,Bool
 
-from bridge_core import CurvatureClip,InputGate,PedalPI,ResponseMonitor,StartGate,number
+from bridge_core import DriveLog, CurvatureClip,InputGate,PedalPI,ResponseMonitor,StartGate,number
 from dbw_serial import DBW
 
 ROOT=Path(__file__).resolve().parent
@@ -157,6 +157,8 @@ def parse_args(argv=None):
 
 
 class BevDbwBridge(Node):
+    drive_log=DriveLog()      # null logger until __init__ opens the real one (see DriveLog)
+    _fb_src=None              # set per tick in pedal mode; class default so the log never needs a guard
     # Class-level defaults so the measured-response state is always present, including on instances
     # built with object.__new__ in the tests. __init__ overwrites every one of them.
     telem=None
@@ -213,6 +215,10 @@ class BevDbwBridge(Node):
         log_dir=args.log_dir or ROOT/'runs'/datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S_%fZ')
         log_dir.mkdir(parents=True,exist_ok=False)
         self.log_file=(log_dir/'events.jsonl').open('x',buffering=1)
+        # Flat per-tick CSV alongside the event stream: events say WHY, this says by how much.
+        self.drive_log=DriveLog(str(log_dir/'drive.csv'))
+        if self.drive_log.failed:
+            self.get_logger().warn(f'drive.csv not opened ({self.drive_log.failed}) -- events.jsonl only')
         self.event('startup',dry_run=args.dry_run,device=args.device,hardware=args.hardware)
         if args.actuate:
             try:self.dbw=DBW(args.device,baud=self.hardware['baud'])
@@ -397,6 +403,21 @@ class BevDbwBridge(Node):
             deadline=min(now+.02,target.received_mono+self.a.cmd_timeout,
                          self.gate.engage_rx+self.a.engage_timeout,
                          now+self.a.source_timeout-(ros_ns-target.stamp_ns)/1e9)
+            self.drive_log.write(now, state='driving', ready=True, engaged=True,
+                stop_latched=self.stop_latched,
+                planner_steer_rad=target.steering_rad, planner_deg=requested, sent_deg=steering,
+                fw_sp_deg=(None if self.telem is None else self.telem.get('fw_setpoint_deg')),
+                meas_deg=measured,
+                steer_err_deg=(None if measured is None else steering-measured),
+                slew_limit_dps=step/dt if dt>0 else None,
+                curv_clipped=(None if self.clip is None else
+                              bool(self.clip.rate_clipped or self.clip.accel_clipped or self.clip.max_clipped)),
+                planner_mps=target.speed_mps, cmd_mph=speed,
+                meas_mph=(None if self.dbw is None else self.dbw.meas_mph),
+                mode=command['mode'], pedal=command['pedal'], fb_src=(self._fb_src if command['mode']==1 else None),
+                pi_ff=self.pi.terms['ff'], pi_p=self.pi.terms['p'], pi_i=self.pi.terms['i'],
+                pi_err=self.pi.terms['err'], pi_sat=self.pi.terms['sat'],
+                telem_age_s=(None if self.dbw is None else self.dbw.meas_age(now)))
             if self.write(command,deadline):
                 self.sent_any=True
                 self.last_sent_steer=steering
@@ -407,7 +428,15 @@ class BevDbwBridge(Node):
                 if self.a.dry_run and now-self.last_dry_log>=.2:
                     self.get_logger().info(f'[dry-run] steer={steering:+.2f}deg speed={speed:.2f}mph mode={command["mode"]}')
                     self.last_dry_log=now
-        else:self.pi.reset()
+        else:
+            self.pi.reset()
+            # Log the not-driving ticks too. A log that only exists while engaged cannot show WHEN
+            # it disengaged or what the wheel did through a stop, which is half of any incident.
+            self.drive_log.write(now, state=('stop_latched' if self.stop_latched else self.gate.reason),
+                ready=False, engaged=False, stop_latched=self.stop_latched,
+                meas_deg=self.measured_deg(now),
+                meas_mph=(None if self.dbw is None else self.dbw.meas_mph),
+                telem_age_s=(None if self.dbw is None else self.dbw.meas_age(now)))
         if now-self.last_status>=.1:
             state='serial_fault_restart_required' if self.transport_fault else 'logging_fault_restart_required' if self.log_failed else 'stop_latched_restart_required' if self.stop_latched else self.gate.reason
             status=dict(dry_run=self.a.dry_run,ready=ready and not self.transport_fault,
@@ -436,7 +465,10 @@ class BevDbwBridge(Node):
                     self.stop_command(time.monotonic());time.sleep(.02)
         finally:
             if self.dbw is not None:self.dbw.close();self.dbw=None
-            try:self.event('shutdown',sent_any=self.sent_any,transport_fault=self.transport_fault)
+            try:
+                self.event('shutdown',sent_any=self.sent_any,transport_fault=self.transport_fault,
+                           drive_log_rows=self.drive_log.rows)
+                self.drive_log.close()
             finally:self.log_file.close()
 
 

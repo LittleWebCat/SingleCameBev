@@ -354,9 +354,14 @@ class PedalPI:
     def __init__(self, kp=.15, ki=.05, limit=.5, stop_brake=.2, ff=.02):
         self.kp, self.ki, self.limit, self.stop_brake, self.ff = kp, ki, limit, stop_brake, ff
         self.integral = 0.
+        # Last tick's decomposition, for the drive log. Tuning a PI from the OUTPUT alone is
+        # guesswork -- you cannot tell a feedforward that is too small from an integral that is
+        # clamped, and those want opposite fixes. Keeping the three terms costs nothing.
+        self.terms = {'ff': 0., 'p': 0., 'i': 0., 'err': 0., 'sat': False}
 
     def reset(self):
         self.integral = 0.
+        self.terms = {'ff': 0., 'p': 0., 'i': 0., 'err': 0., 'sat': False}
 
     def update(self, target, feedback, dt):
         target, feedback, dt = number(target), number(feedback), number(dt)
@@ -372,4 +377,95 @@ class PedalPI:
         requested = base+self.kp*error+candidate
         if abs(requested) <= self.limit or requested*error < 0:
             self.integral = candidate
-        return max(-self.limit, min(self.limit, base+self.kp*error+self.integral))
+        out = base+self.kp*error+self.integral
+        self.terms = {'ff': base, 'p': self.kp*error, 'i': self.integral, 'err': error,
+                      'sat': abs(out) > self.limit}
+        return max(-self.limit, min(self.limit, out))
+
+
+class DriveLog:
+    """One flat CSV row per control tick: everything needed to TUNE steering and speed.
+
+    The bridge already wrote events.jsonl, but that is an event stream -- good for "what happened
+    and why", useless for "plot commanded against actual and fit a gain". This is the other half.
+
+    What it records, and why each column has to be there:
+
+      STEERING -- four angles, not one. planner_deg is what the path tracker asked for, after the
+      steering ratio; sent_deg is what survived the bridge's rate limit; fw_sp_deg is the firmware's
+      own slewed setpoint; meas_deg is the column angle off CAN 0x002. The gaps between them are
+      the diagnosis: planner vs sent is the bridge rate-limiting, sent vs fw_sp is the firmware
+      slew, fw_sp vs meas is the ACTUATOR -- delay, breakaway and steady-state error. Logging only
+      "command vs actual" collapses three different causes into one number.
+
+      SPEED -- planner_mph, cmd_mph, meas_mph, and the pedal actually sent, plus the PI split into
+      ff/p/i. At steady state the error goes to zero so p vanishes and only ff+i hold the pedal; if
+      you cannot see those separately you cannot tell a small feedforward from a clamped integral,
+      and they want opposite fixes.
+
+    NOT here, and worth knowing before you plan an experiment on it: the steering DAC output (the
+    torque the board is actually asking the EPS for) and, in speed-hold, the firmware's own applied
+    pedal. Both live inside the DBW firmware and neither fits in the 8-byte 0x741 frame, so they
+    need a second telemetry frame before they can be logged. Everything above is available today.
+    """
+
+    COLUMNS = ('t_s', 'state', 'ready', 'engaged', 'stop_latched',
+               'planner_steer_rad', 'planner_deg', 'sent_deg', 'fw_sp_deg', 'meas_deg', 'steer_err_deg',
+               'slew_limit_dps', 'curv_clipped',
+               'planner_mps', 'cmd_mph', 'meas_mph', 'mode', 'pedal', 'fb_src',
+               'pi_ff', 'pi_p', 'pi_i', 'pi_err', 'pi_sat', 'telem_age_s')
+
+    def __init__(self, path=None):
+        """`path=None` is a working no-op logger. Tests and partially constructed nodes must not
+        have to know this exists, and a logging failure must never be able to stop the car -- every
+        write is already guarded, and this makes the absent case the same shape as the failed one."""
+        self.path = path
+        self.rows = 0
+        self.failed = None
+        self._t0 = None
+        if path is None:
+            self._f = None
+            return
+        try:
+            self._f = open(path, 'w', newline='', buffering=1)
+            self._f.write(','.join(self.COLUMNS) + '\n')
+        except OSError as e:                      # never let logging stop the car
+            self._f = None
+            self.failed = str(e)
+
+    def write(self, now, **f):
+        """One tick. Unknown values are written empty rather than 0 -- a zero that means 'no
+        telemetry' is indistinguishable from a zero that means 'the wheel is straight', and that
+        confusion is exactly what a tuning log must not introduce."""
+        if self._f is None:
+            return False
+        if self._t0 is None:
+            self._t0 = now
+        f['t_s'] = round(now - self._t0, 4)
+        out = []
+        for c in self.COLUMNS:
+            v = f.get(c)
+            if v is None:
+                out.append('')
+            elif isinstance(v, bool):
+                out.append('1' if v else '0')
+            elif isinstance(v, float):
+                out.append(f'{v:.5g}')
+            else:
+                out.append(str(v))
+        try:
+            self._f.write(','.join(out) + '\n')
+        except OSError as e:
+            self.failed = str(e)
+            self._f = None
+            return False
+        self.rows += 1
+        return True
+
+    def close(self):
+        try:
+            if self._f:
+                self._f.close()
+        except OSError:
+            pass
+        self._f = None
