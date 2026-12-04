@@ -403,17 +403,25 @@ class DriveLog:
       you cannot see those separately you cannot tell a small feedforward from a clamped integral,
       and they want opposite fixes.
 
-    NOT here, and worth knowing before you plan an experiment on it: the steering DAC output (the
-    torque the board is actually asking the EPS for) and, in speed-hold, the firmware's own applied
-    pedal. Both live inside the DBW firmware and neither fits in the 8-byte 0x741 frame, so they
-    need a second telemetry frame before they can be logged. Everything above is available today.
+      FROM THE BOARD (0x742) -- fw_steer_out is the steering DAC differential offset, i.e. the
+      TORQUE being asked of the EPS; fw_pedal is the pedal the firmware actually applied, which in
+      speed-hold the host never sees because it sends a SPEED and the firmware picks the pedal;
+      fw_steer_err is the error its loop is working on. Without these you can see the wheel settle
+      short and not know whether the loop gave up or was saturated -- the two want opposite fixes.
+      They are EMPTY when the AUX frame did not pair with the telemetry line's counter, and empty
+      must be read as unknown: a 0 would say "no torque asked for".
+
+    Requires the 0x742-capable firmware on the DBW board AND, on the adapter path, a reflashed
+    adapter_esp. Older firmware simply omits the fields and the columns stay empty.
     """
 
     COLUMNS = ('t_s', 'state', 'ready', 'engaged', 'stop_latched',
                'planner_steer_rad', 'planner_deg', 'sent_deg', 'fw_sp_deg', 'meas_deg', 'steer_err_deg',
                'slew_limit_dps', 'curv_clipped',
                'planner_mps', 'cmd_mph', 'meas_mph', 'mode', 'pedal', 'fb_src',
-               'pi_ff', 'pi_p', 'pi_i', 'pi_err', 'pi_sat', 'telem_age_s')
+               'pi_ff', 'pi_p', 'pi_i', 'pi_err', 'pi_sat', 'telem_age_s',
+               # From the board's 0x742 AUX frame: what it is ASKING FOR, not what the car did.
+               'fw_steer_out', 'fw_steer_err', 'fw_pedal', 'link')
 
     def __init__(self, path=None):
         """`path=None` is a working no-op logger. Tests and partially constructed nodes must not

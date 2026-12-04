@@ -18,6 +18,14 @@ import time
 import serial
 
 
+def _num(x):
+    """A field that may be empty. Empty = UNKNOWN, kept as None rather than 0."""
+    x=x.strip()
+    if not x:return None
+    try:return float(x)
+    except ValueError:return None
+
+
 SPEED_SANITY_MPH=120.   # garbage filter, NOT a speed cap: the same bound the telemetry
                         # parser uses. The wire is an ASCII float over a CAN frame that
                         # carries mph*100 in a uint16, so it accepts ~655 mph.
@@ -54,6 +62,7 @@ class DBW:
         self._rx=''
         self.meas_deg=None
         self.meas_mph=None
+        self.steer_out=self.fw_pedal=self.steer_err=None
         self.fw_sp_deg=None
         self.engaged=False
         self.meas_mono=None
@@ -121,6 +130,15 @@ class DBW:
                 self.telem_bad+=1          # implausible: do not let it drive a safety decision
                 continue
             self.meas_deg,self.meas_mph,self.fw_sp_deg=deg,mph,setpoint
+            # Fields 10-12 come from the board's 0x742 AUX frame (appended by adapter_esp, or
+            # printed directly by dbw_esp_direct). They are what the board is ASKING FOR -- the
+            # steering DAC output = torque asked of the EPS, the pedal the firmware applied, and
+            # the error its steering loop is working on. 0x741 cannot carry them; its 8 bytes are
+            # full. EMPTY means the AUX frame did not pair with this line's counter, so it stays
+            # None: a 0 would read as "no torque asked for", a different claim entirely.
+            self.steer_out=_num(parts[10]) if len(parts)>10 else None
+            self.fw_pedal=_num(parts[11]) if len(parts)>11 else None
+            self.steer_err=_num(parts[12]) if len(parts)>12 else None
             self.engaged=engaged=='1'
             self.meas_mono=now
         return self.meas_age(now)
@@ -132,6 +150,7 @@ class DBW:
 
     def telemetry(self):
         return dict(meas_deg=self.meas_deg,meas_mph=self.meas_mph,fw_setpoint_deg=self.fw_sp_deg,
+                    steer_out=self.steer_out,fw_pedal=self.fw_pedal,steer_err=self.steer_err,
                     firmware_engaged=self.engaged,age_s=None if self.meas_mono is None else round(self.meas_age(),4),
                     lines=self.telem_lines,rejected=self.telem_bad)
 

@@ -96,3 +96,68 @@ class PedalTermsTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class AuxTelemetryTests(unittest.TestCase):
+    """Fields 10-12: the 0x742 AUX frame -- what the board is ASKING FOR.
+
+    The pairing rule matters more than the parse. adapter_esp only emits these when 0x742's
+    counter matches 0x741's, so a stale torque value can never be attributed to a newer state;
+    when it cannot pair it emits EMPTY. Empty must survive as None all the way to the log.
+    """
+
+    def link(self):
+        from unittest.mock import Mock
+        from dbw_serial import DBW
+        d = object.__new__(DBW)
+        # A port that yields nothing: drain() appends to _rx, so the test feeds _rx directly.
+        d.ser = Mock(); d.ser.read.return_value = b''
+        d._rx = ''; d.failed = False
+        d.meas_deg = d.meas_mph = d.fw_sp_deg = d.meas_mono = None
+        d.engaged = False; d.telem_lines = d.telem_bad = 0
+        d.steer_out = d.fw_pedal = d.steer_err = None
+        return d
+
+    def feed(self, d, line):
+        d._rx = line + '\n'
+        d.poll(now_mono=1.0)
+
+    def test_aux_fields_are_parsed(self):
+        d = self.link()
+        self.feed(d, 'T,100,2.20,0.00,1,2.20,0,0,230,A,137,0.086,1.25')
+        self.assertEqual(d.steer_out, 137.0)
+        self.assertEqual(d.fw_pedal, 0.086)
+        self.assertEqual(d.steer_err, 1.25)
+
+    def test_unpaired_aux_stays_none_not_zero(self):
+        """A 0 would claim 'no torque was asked for'. That is a different statement from 'unknown'."""
+        d = self.link()
+        self.feed(d, 'T,100,2.20,0.00,1,2.20,0,0,230,A,137,0.086,1.25')
+        self.feed(d, 'T,150,2.20,0.00,1,2.20,0,0,230,A,,,')
+        self.assertIsNone(d.steer_out)
+        self.assertIsNone(d.fw_pedal)
+        self.assertIsNone(d.steer_err)
+
+    def test_negative_values_survive(self):
+        d = self.link()
+        self.feed(d, 'T,200,2.20,0.00,1,2.20,0,0,230,D,-84,-0.150,-0.60')
+        self.assertEqual((d.steer_out, d.fw_pedal, d.steer_err), (-84.0, -0.15, -0.6))
+
+    def test_old_firmware_without_aux_still_parses(self):
+        """9-field lines predate 0x742. The telemetry that matters must keep working."""
+        d = self.link()
+        self.feed(d, 'T,100,2.20,5.00,1,2.20,0,0,230')
+        self.assertEqual(d.meas_deg, 2.20)
+        self.assertEqual(d.meas_mph, 5.00)
+        self.assertIsNone(d.steer_out)
+
+    def test_aux_reaches_the_log_as_empty_when_unknown(self):
+        import tempfile, os
+        path = os.path.join(tempfile.mkdtemp(), 'drive.csv')
+        log = DriveLog(path)
+        log.write(1.0, fw_steer_out=None, fw_pedal=0.0)
+        log.close()
+        with open(path) as f:
+            row = dict(zip(DriveLog.COLUMNS, f.read().splitlines()[1].split(',')))
+        self.assertEqual(row['fw_steer_out'], '', 'unknown torque must not become 0')
+        self.assertEqual(row['fw_pedal'], '0', 'a real zero pedal must still be written')

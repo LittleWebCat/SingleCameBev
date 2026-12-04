@@ -417,7 +417,11 @@ class BevDbwBridge(Node):
                 mode=command['mode'], pedal=command['pedal'], fb_src=(self._fb_src if command['mode']==1 else None),
                 pi_ff=self.pi.terms['ff'], pi_p=self.pi.terms['p'], pi_i=self.pi.terms['i'],
                 pi_err=self.pi.terms['err'], pi_sat=self.pi.terms['sat'],
-                telem_age_s=(None if self.dbw is None else self.dbw.meas_age(now)))
+                telem_age_s=(None if self.dbw is None else self.dbw.meas_age(now)),
+                fw_steer_out=(None if self.dbw is None else self.dbw.steer_out),
+                fw_steer_err=(None if self.dbw is None else self.dbw.steer_err),
+                fw_pedal=(None if self.dbw is None else self.dbw.fw_pedal),
+                link=(None if self.telem is None else self.telem.get('link')))
             if self.write(command,deadline):
                 self.sent_any=True
                 self.last_sent_steer=steering
@@ -436,7 +440,10 @@ class BevDbwBridge(Node):
                 ready=False, engaged=False, stop_latched=self.stop_latched,
                 meas_deg=self.measured_deg(now),
                 meas_mph=(None if self.dbw is None else self.dbw.meas_mph),
-                telem_age_s=(None if self.dbw is None else self.dbw.meas_age(now)))
+                telem_age_s=(None if self.dbw is None else self.dbw.meas_age(now)),
+                fw_steer_out=(None if self.dbw is None else self.dbw.steer_out),
+                fw_steer_err=(None if self.dbw is None else self.dbw.steer_err),
+                fw_pedal=(None if self.dbw is None else self.dbw.fw_pedal))
         if now-self.last_status>=.1:
             state='serial_fault_restart_required' if self.transport_fault else 'logging_fault_restart_required' if self.log_failed else 'stop_latched_restart_required' if self.stop_latched else self.gate.reason
             status=dict(dry_run=self.a.dry_run,ready=ready and not self.transport_fault,
