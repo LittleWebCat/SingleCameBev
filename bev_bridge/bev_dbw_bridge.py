@@ -46,7 +46,10 @@ def parse_args(argv=None):
     parser.add_argument('--engage-timeout',type=float,default=.3)
     parser.add_argument('--source-timeout',type=float,default=.5)
     parser.add_argument('--max-road-angle',type=float,default=.5)
-    parser.add_argument('--max-road-rate',type=float,default=.3)
+    # 0.43 rad/s -> deg(0.43)*14.7 = 362 deg/s at the wheel, so hardware.json's 360 cap binds and the
+    # firmware's 600 deg/s slew is not the limit. Was 0.3, which made the BRIDGE the slowest link in
+    # the steering chain at 252.7 deg/s -- below even the firmware's old 300.
+    parser.add_argument('--max-road-rate',type=float,default=.43)
     # ISO curvature clipping (bridge_core.CurvatureClip). These are comfort limits, not a per-car
     # tune; --no-curvature-clip exists for A/B only.
     parser.add_argument('--no-curvature-clip',action='store_true')
@@ -200,8 +203,11 @@ class BevDbwBridge(Node):
         self.telem_seen=False
         self.first_cmd_mono=None
         self.last_cmd_speed=0.
-        self.hardware=args.hardware or dict(steer_ratio=17.,steer_sign=-1,
-            max_steering_wheel_deg=640.,max_steering_wheel_rate_deg_s=math.degrees(args.max_road_rate)*17.)
+        # Dry-run fallback when no --hardware-config is given. steer_ratio was 17.0 here long after
+        # hardware.json moved to the identified 14.7, so a dry-run rehearsal commanded 14% LESS
+        # steering than the real run it was rehearsing -- the one thing a dry run must not do.
+        self.hardware=args.hardware or dict(steer_ratio=14.7,steer_sign=-1,
+            max_steering_wheel_deg=640.,max_steering_wheel_rate_deg_s=math.degrees(args.max_road_rate)*14.7)
         if args.actuate and self.get_parameter('use_sim_time').value:
             raise ValueError('hardware mode cannot use simulated time')
         log_dir=args.log_dir or ROOT/'runs'/datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S_%fZ')
