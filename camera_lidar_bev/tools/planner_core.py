@@ -157,13 +157,32 @@ class PlannerConfig:
                       for f in fields(cls) if hasattr(args, f.name)})
 
 
-def load_stops(route, map_dir, cfg):
-    """Kept stop signs with an estimated stop line (MAP/landmarks/landmarks_reviewed.json)."""
+def mapping_to_route(mapping, route):
+    """Arc length on the mapping drive's route (what stop lines and speed zones are stored against) -> arc length on
+    another route of the same loop (tools/import_gps_route.py): every point of `route` is placed on `mapping`, and the
+    inverse is interpolated. Positions before / after the part both share clamp to the route's ends."""
+    old_s = np.empty(len(route.s))
+    prev = None
+    for i, (x, y, h) in enumerate(zip(route.x, route.y, route.heading)):
+        hit = mapping.project(x, y, h, s_prev=prev, max_dist=10.0, ahead_m=60.0) if prev is not None else None
+        hit = hit or mapping.project(x, y, h, max_dist=10.0)
+        old_s[i] = hit[0] if hit else (old_s[i - 1] if i else 0.0)
+        prev = old_s[i]
+    old_s = np.maximum.accumulate(old_s)
+    return lambda s_mapping: np.interp(s_mapping, old_s, route.s)
+
+
+def load_stops(route, map_dir, cfg, to_route=None):
+    """Kept stop signs with an estimated stop line (MAP/landmarks/landmarks_reviewed.json). The lines are stored as rows
+    of the mapping drive's route; to_route (mapping_to_route) moves them onto a different route."""
     reviewed = map_dir / 'landmarks/landmarks_reviewed.json'
     stops = []
     for l in json.loads(reviewed.read_text())['landmarks'] if reviewed.exists() else []:
         if l.get('keep') and l['type'] == 'stop_sign' and l.get('stop_line_estimated'):
-            line_s = float(route.raw_s[l['stop_line_estimated']['route_index']])
+            if to_route is None:
+                line_s = float(route.raw_s[l['stop_line_estimated']['route_index']])
+            else:
+                line_s = float(to_route(to_route.mapping.raw_s[l['stop_line_estimated']['route_index']]))
             # Route positions are the LiDAR; stop with the front bumper stop_margin before the line.
             stops.append({'id': l['id'], 'line_s': line_s, 'stop_s': line_s - cfg.lidar_to_front_m - cfg.stop_margin_m,
                           'state': 'armed', 'stopped_since': None})
@@ -289,10 +308,11 @@ def load_signals(route, map_dir, cfg):
 MPH = 0.44704  # m/s
 
 
-def load_speed_zones(path, route_length=None):
+def load_speed_zones(path, route_length=None, to_route=None):
     """Speed limits you set per stretch of route (tools/speed_zones.py): MAP/speed_zones.json with
     {"zones": [{"from_m", "to_m", "max_mph", "note"}]}; from / to are arc length along the mapped route (the planner's s,
-    LiDAR positions). Returns [(from_m, to_m, max_mps)]; a missing file means no zones. Bad entries raise ValueError."""
+    LiDAR positions). Returns [(from_m, to_m, max_mps)]; a missing file means no zones. Bad entries raise ValueError.
+    to_route (mapping_to_route) moves the zones onto a different route; zones that fall outside it are dropped."""
     if not path or not Path(path).exists():
         return []
     doc = json.loads(Path(path).read_text())
@@ -301,7 +321,11 @@ def load_speed_zones(path, route_length=None):
         a, b, mph = float(z['from_m']), float(z['to_m']), float(z['max_mph'])
         if not (math.isfinite(a) and math.isfinite(b) and math.isfinite(mph)) or b <= a or a < 0 or not 0 <= mph <= 40:
             raise ValueError(f'bad speed zone {z}')
-        if route_length is not None and a > route_length:
+        if to_route is not None:
+            a, b = float(to_route(a)), float(to_route(b))
+            if b - a < 0.5:
+                continue
+        elif route_length is not None and a > route_length:
             raise ValueError(f'speed zone starts past the route end ({route_length:.0f} m): {z}')
         zones.append((a, b, mph * MPH))
     return zones

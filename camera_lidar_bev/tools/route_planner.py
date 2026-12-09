@@ -65,7 +65,7 @@ from vision_msgs.msg import Detection3DArray
 from visualization_msgs.msg import Marker, MarkerArray
 
 from planner_core import (PlannerConfig, RoutePlanner, load_fixtures, load_left_turns, load_signals, load_speed_zones, load_stops,
-                          zone_limit)
+                          mapping_to_route, zone_limit)
 from route_geometry import Route
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -129,13 +129,17 @@ def main():
     tracking = yaml.safe_load((ROOT / 'config/tracking/pure_pursuit.yaml').read_text())['path_tracker']['ros__parameters']
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--map', type=Path, default=ROOT / 'maps/local_gps_recording_002')
+    parser.add_argument('--route', type=Path, help='route to plan along (default MAP/gps_alignment/trajectory_enu.csv, the '
+                        'mapping drive); e.g. MAP/gps_alignment/route_<name>_enu.csv from tools/import_gps_route.py. Stop '
+                        'lines and speed zones, stored against the mapping drive, are moved onto it')
     parser.add_argument('--max-speed-mps', type=float, default=tracking['preview_speed_mps'])
     parser.add_argument('--max-accel-mps2', type=float, default=1.0)
     parser.add_argument('--comfort-decel-mps2', type=float, default=1.5)
     parser.add_argument('--max-decel-mps2', type=float, default=4.0, help='hardest planned braking')
     parser.add_argument('--lateral-accel-mps2', type=float, default=1.0, help='curve speed sqrt(a / curvature)')
-    parser.add_argument('--turn-speed-mps', type=float, default=2.0,
-                        help='at most this speed where the route bends tighter than --turn-radius-m (0: off)')
+    parser.add_argument('--turn-speed-mps', type=float, default=2.0117,
+                        help='at most this speed where the route bends tighter than --turn-radius-m (0: off, the curve '
+                             'rule only). 2.0117 = 4.5 mph (2026-12-04; the curve rule alone allows 8.4-12 mph here)')
     parser.add_argument('--turn-radius-m', type=float, default=30.0)
     parser.add_argument('--time-gap-s', type=float, default=1.8)
     parser.add_argument('--standstill-gap-m', type=float, default=4.0, help='bumper to bumper when stopped')
@@ -159,11 +163,19 @@ def main():
     parser.add_argument('--bag-points', action='store_true', help='also bag the raw /points scan (large)')
     args = parser.parse_args()
 
-    route = Route(args.map / 'gps_alignment/trajectory_enu.csv')
+    mapping_file = args.map / 'gps_alignment/trajectory_enu.csv'
+    route_file = args.route or mapping_file
+    route = Route(route_file)
+    to_route = None
+    if route_file.resolve() != mapping_file.resolve():
+        mapping = Route(mapping_file)
+        to_route = mapping_to_route(mapping, route)
+        to_route.mapping = mapping  # load_stops reads the mapping rows' arc length
+    print(f'Route: {route_file} ({route.length:.0f} m)', flush=True)
     lever = (tracking['lidar_forward_from_rear_axle_m'], tracking['lidar_left_from_rear_axle_m'])
     half_width = 1.791 / 2  # 2025 Nissan LEAF body width without mirrors
     cfg = PlannerConfig.from_args(args)
-    stops = load_stops(route, args.map, cfg)
+    stops = load_stops(route, args.map, cfg, to_route)
     core = RoutePlanner(route, stops, cfg, load_signals(route, args.map, cfg))
     core.left_turns = load_left_turns(route, args.map, cfg)  # wait for oncoming traffic before turning left across it
     core.fixtures = load_fixtures(route, args.map, cfg)  # poles / posts the detector calls people: not obstacles
@@ -312,7 +324,7 @@ def main():
             return
         zone_watch['mtime'] = mtime
         try:
-            core.zones = load_speed_zones(zones_file, route.length)
+            core.zones = load_speed_zones(zones_file, route.length, to_route)
             log.info(f'Speed zones: {len(core.zones)} from {zones_file}: ' +
                      ', '.join(f'{a:.0f}-{b:.0f} m {v / 0.44704:.1f} mph' for a, b, v in core.zones))
         except (ValueError, KeyError, TypeError) as error:  # keep the previous zones; a bad edit must not clear limits

@@ -259,7 +259,8 @@ the measured state, over 8 s at 0.1 s:
   to 1.5 m/s^2 at 15 m radius and tighter (`--turn-lateral-accel-mps2`), so the speed still falls as a turn
   tightens: 8.4 mph at 9.4 m, 10 mph at 13 m, 12 mph at 29 m. Until 2026-11-29 every turn was a flat 2.0 m/s /
   4.5 mph; you drove the same turns at 9-16 mph (1.5-1.8 m/s^2 median, `compare_drive_vs_plan.py`).
-  `--turn-speed-mps N` still caps every turn at N (0 = off, the default). The cap is the tracker's
+  `--turn-speed-mps N` caps every turn at N: **2.0117 m/s (4.5 mph) by default (2026-12-04)**, so all the route's
+  turns are taken at 4.5 mph (0 = off, the curve rule only). The cap is the tracker's
   **4.4704 m/s (10 mph)** (`--max-speed-mps`, or `run_bev_3d.sh --max-speed-mph`).
 - **Stop lines:** a full stop with the front bumper 0.5 m before each kept stop line, held 2 s, then released;
   re-armed when far behind it again. Driving through without stopping is logged as `passed`.

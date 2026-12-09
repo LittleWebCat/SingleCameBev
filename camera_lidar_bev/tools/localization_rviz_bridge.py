@@ -148,6 +148,7 @@ def main():
     root = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--map', type=Path, default=root / 'maps/local_gps_recording_002')
+    parser.add_argument('--route', type=Path, help='route to show (default MAP/gps_alignment/trajectory_enu.csv)')
     parser.add_argument('--route-spacing-m', type=float, default=1.0)
     parser.add_argument('--driven-spacing-m', type=float, default=0.5)
     parser.add_argument('--driven-max-points', type=int, default=5000)
@@ -174,7 +175,7 @@ def main():
     static_tf.sendTransform(anchor)
 
     # Saved route, thinned to about one pose per metre.
-    t = np.genfromtxt(args.map / 'gps_alignment/trajectory_enu.csv', delimiter=',', names=True)
+    t = np.genfromtxt(args.route or args.map / 'gps_alignment/trajectory_enu.csv', delimiter=',', names=True)
     route = PathMsg()
     route.header.frame_id = 'enu'
     last = None

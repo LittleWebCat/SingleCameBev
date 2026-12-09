@@ -32,13 +32,18 @@
 # --ft-score S: centerpoint_ft score threshold (default 0.5, the model's recommendation; 0.3 finds more far vehicles,
 # evaluation/centerpoint_ft_vs_default_001.txt).
 #
-#   bash tools/run_bev_3d.sh [--map maps/local_gps_recording_002] [--plots] [--map-view] [--no-speed-monitor] [--lanes] [--tracker] [--dbw] [--max-speed-mph N]
+# --route FILE: the route the tracker steers along and the planner plans along (default: the RTK route recorded
+# 2026-12-09, MAP/gps_alignment/route_lab_20261209_142614_enu.csv from tools/import_gps_route.py; stop lines and speed
+# zones are moved onto it). --route mapping: the mapping drive's MAP/gps_alignment/trajectory_enu.csv, the route before.
+#
+#   bash tools/run_bev_3d.sh [--map maps/local_gps_recording_002] [--route FILE|mapping] [--plots] [--map-view] [--no-speed-monitor] [--lanes] [--tracker] [--dbw] [--max-speed-mph N]
 #                            [--lidar-window front|centered] [--detector centerpoint|centerpoint_ft] [--ft-max-rate HZ]
 #                            [--ft-score S]
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 MAP=maps/local_gps_recording_002
+ROUTE=
 PLOTS=0
 LOC_DISPLAY=(--no-display)  # the GPS vs LiDAR localization window: only with --map-view
 SPEED_MONITOR=1
@@ -55,6 +60,7 @@ FT_SCORE=0.5
 while [ $# -gt 0 ]; do
   case $1 in
     --map) MAP=$2; shift 2 ;;
+    --route) ROUTE=$2; shift 2 ;;
     --plots) PLOTS=1; shift ;;
     --no-plots) PLOTS=0; shift ;;  # (the default now; kept for old command lines)
     --map-view) LOC_DISPLAY=(); shift ;;
@@ -68,10 +74,19 @@ while [ $# -gt 0 ]; do
     --detector) DETECTOR=$2; [ "$2" = centerpoint ] || [ "$2" = centerpoint_ft ] || { echo "--detector: centerpoint or centerpoint_ft"; exit 2; }; shift 2 ;;
     --ft-max-rate) FT_RATE=$2; shift 2 ;;
     --ft-score) FT_SCORE=$2; shift 2 ;;
-    -h|--help) sed -n 2,37p "$0"; exit 0 ;;
+    -h|--help) sed -n 2,41p "$0"; exit 0 ;;
     *) echo "unknown option $1"; exit 2 ;;
   esac
 done
+MAPPING_ROUTE=$MAP/gps_alignment/trajectory_enu.csv
+case $ROUTE in
+  '') ROUTE=$MAP/gps_alignment/route_lab_20261209_142614_enu.csv
+      [ -f "$ROUTE" ] || ROUTE=$MAPPING_ROUTE ;;  # another --map: its own mapping drive
+  mapping) ROUTE=$MAPPING_ROUTE ;;
+esac
+[ -f "$ROUTE" ] || { echo "route not found: $ROUTE"; exit 2; }
+ROUTE=$(realpath "$ROUTE")
+echo "route: $ROUTE"
 if [ $DBW = 1 ]; then
   # Closed loop for the DBW bridge: the plan continues its own speed and may run ahead of the measured speed by up to
   # the whole cap, so it asks for the wanted speed even while the car's speed hold lags (2 m/s until 2026-11-29 kept
@@ -143,7 +158,10 @@ echo "2/8 map localization"
 if running 'tools/[l]idar_map_localizer.py'; then
   echo "  localizer already running (reused)"
 else
-  start localization bash tools/run_localization_compare.sh --live --start-sensors --map "$MAP" --max-rate 20 \
+  # --max-rate 25, above the LiDAR's 20 Hz: at exactly 20 the localizer's pacing (one start per 50 ms) locked in phase
+  # with the scans and each scan waited 38 ms median (p95 62 ms) before processing (2026-12-05, 45k scans); at 25 a
+  # scan is processed as it arrives, at the same load (20 scans/s arrive).
+  start localization bash tools/run_localization_compare.sh --live --start-sensors --map "$MAP" --max-rate 25 \
     "${LOC_DISPLAY[@]}"
 fi
 echo "  waiting until localized (drive onto / stay on the mapped route)..."
@@ -171,7 +189,7 @@ else
 fi
 
 echo "4/8 RViz bridge"
-running 'tools/[l]ocalization_rviz_bridge.py' && echo "  already running (reused)" || start bridge /usr/bin/python3 tools/localization_rviz_bridge.py --map "$MAP"
+running 'tools/[l]ocalization_rviz_bridge.py' && echo "  already running (reused)" || start bridge /usr/bin/python3 tools/localization_rviz_bridge.py --map "$MAP" --route "$ROUTE"
 
 if [ $TRACKER = 1 ]; then
   echo "4b path tracker (Pure Pursuit, for the DBW bridge)"
@@ -179,7 +197,7 @@ if [ $TRACKER = 1 ]; then
   elif [ ! -x install/bev_path_tracking/lib/bev_path_tracking/path_tracker ]; then echo "  ! bev_path_tracking is not built (see docs/path_tracking.md)"
   else
     start tracker ros2 run bev_path_tracking path_tracker --ros-args --params-file config/tracking/pure_pursuit.yaml \
-      -p reference_trajectory:=$ROOT/$MAP/gps_alignment/trajectory_enu.csv -p source_mode:=live_localization \
+      -p reference_trajectory:=$ROUTE -p source_mode:=live_localization \
       -r /camera_lidar_bev/path_tracking/source_pose:=/camera_lidar_bev/localization/odometry "${TRACKER_SPEED[@]}"
   fi
 fi
@@ -192,7 +210,7 @@ if running 'tools/[r]oute_planner.py'; then
   echo "  already running (reused)"
   [ ${#PLANNER_ARGS[@]} -gt 0 ] && echo "  ! --dbw: the running planner keeps its own settings; restart it for closed-loop planning"
 else
-  start planner /usr/bin/python3 tools/route_planner.py --map "$MAP" "${PLANNER_ARGS[@]}"
+  start planner /usr/bin/python3 tools/route_planner.py --map "$MAP" --route "$ROUTE" "${PLANNER_ARGS[@]}"
 fi
 
 if [ $PLOTS = 1 ]; then
@@ -203,7 +221,7 @@ else
 fi
 
 echo "8/8 BEV scene + RViz"
-running 'tools/[b]ev_scene_markers.py' && echo "  scene already running (reused)" || start scene /usr/bin/python3 tools/bev_scene_markers.py --map "$MAP"
+running 'tools/[b]ev_scene_markers.py' && echo "  scene already running (reused)" || start scene /usr/bin/python3 tools/bev_scene_markers.py --map "$MAP" --route "$ROUTE"
 [ -f "$MAP/hdmap/hdmap3d_enu.json" ] && { running 'tools/[h]dmap_publisher.py' && echo "  HD map already running (reused)" || start hdmap /usr/bin/python3 tools/hdmap_publisher.py --map "$MAP"; }
 running 'rviz2 -d config/rviz/[b]ev_planning_3d.rviz' && echo "  RViz already open (reused)" || start rviz rviz2 -d config/rviz/bev_planning_3d.rviz
 if [ $SPEED_MONITOR = 1 ]; then  # read-only speed window (+ data/speed_monitor_<UTC>.csv)

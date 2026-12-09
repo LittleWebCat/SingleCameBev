@@ -232,6 +232,7 @@ def ego_envelope(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--map', type=Path, default=ROOT / 'maps/local_gps_recording_002')
+    parser.add_argument('--route', type=Path, help='route centre line to draw (default MAP/gps_alignment/trajectory_enu.csv)')
     parser.add_argument('--landmarks', type=Path, help='default: MAP/landmarks/landmarks_reviewed.json')
     parser.add_argument('--detector-config', type=Path, default=ROOT / 'config/perception/lidar_vehicle_detector.yaml',
                         help='own-vehicle body from its self_mask_* envelope')
@@ -255,7 +256,7 @@ def main():
     static_pub = node.create_publisher(MarkerArray, '/camera_lidar_bev/bev_scene/static_markers', latched)
     scene_pub = node.create_publisher(MarkerArray, '/camera_lidar_bev/bev_scene/markers', 2)
 
-    t = np.genfromtxt(args.map / 'gps_alignment/trajectory_enu.csv', delimiter=',', names=True)
+    t = np.genfromtxt(args.route or args.map / 'gps_alignment/trajectory_enu.csv', delimiter=',', names=True)
     raw = np.stack([t['x_m'], t['y_m'], t['z_m']], 1)
     keep = [0]
     for i in range(1, len(raw)):  # about one route point per metre
