@@ -1,0 +1,317 @@
+{
+ "source": "output/hdmap_edit.json",
+ "summary": {
+  "warn:evidence": 2,
+  "warn:smoothness": 2,
+  "info:dead_end": 28,
+  "info:width": 2
+ },
+ "issues": [
+  {
+   "severity": "warn",
+   "check": "evidence",
+   "element": "lane_line",
+   "id": 102,
+   "message": "DOUBLE_SOLID_YELLOW has paint support 50%",
+   "x": 130.146,
+   "y": -27.238
+  },
+  {
+   "severity": "warn",
+   "check": "evidence",
+   "element": "lane_line",
+   "id": 103,
+   "message": "DOUBLE_SOLID_YELLOW has paint support 0%",
+   "x": 151.695,
+   "y": 9.605
+  },
+  {
+   "severity": "warn",
+   "check": "smoothness",
+   "element": "lane",
+   "id": 68,
+   "message": "right kink 11 deg/m",
+   "x": -3.181985423402595,
+   "y": -0.8235972492509965
+  },
+  {
+   "severity": "warn",
+   "check": "smoothness",
+   "element": "lane",
+   "id": 68,
+   "message": "center kink 9 deg/m",
+   "x": -2.9839114459930944,
+   "y": 0.7928474079111371
+  },
+  {
+   "severity": "info",
+   "check": "dead_end",
+   "element": "lane",
+   "id": 28,
+   "message": "no successor (map edge or missing link)",
+   "x": -5.113,
+   "y": 274.533
+  },
+  {
+   "severity": "info",
+   "check": "dead_end",
+   "element": "lane",
+   "id": 39,
+   "message": "no predecessor (map edge or missing link)",
+   "x": -47.002,
+   "y": 273.44
+  },
+  {
+   "severity": "info",
+   "check": "dead_end",
+   "element": "lane",
+   "id": 61,
+   "message": "no predecessor (map edge or missing link)",
+   "x": -93.528,
+   "y": 12.668
+  },
+  {
+   "severity": "info",
+   "check": "dead_end",
+   "element": "lane",
+   "id": 64,
+   "message": "no successor (map edge or missing link)",
+   "x": 105.27,
+   "y": 131.4
+  },
+  {
+   "severity": "info",
+   "check": "dead_end",
+   "element": "lane",
+   "id": 65,
+   "message": "no predecessor (map edge or missing link)",
+   "x": 105.841,
+   "y": 128.105
+  },
+  {
+   "severity": "info",
+   "check": "dead_end",
+   "element": "lane",
+   "id": 66,
+   "message": "no successor (map edge or missing link)",
+   "x": -79.451,
+   "y": 120.527
+  },
+  {
+   "severity": "info",
+   "check": "dead_end",
+   "element": "lane",
+   "id": 67,
+   "message": "no predecessor (map edge or missing link)",
+   "x": -79.566,
+   "y": 123.845
+  },
+  {
+   "severity": "info",
+   "check": "dead_end",
+   "element": "lane",
+   "id": 87,
+   "message": "no predecessor (map edge or missing link)",
+   "x": 132.056,
+   "y": -26.225
+  },
+  {
+   "severity": "info",
+   "check": "dead_end",
+   "element": "lane",
+   "id": 90,
+   "message": "no successor (map edge or missing link)",
+   "x": 150.545,
+   "y": 7.809
+  },
+  {
+   "severity": "info",
+   "check": "dead_end",
+   "element": "lane",
+   "id": 91,
+   "message": "no predecessor (map edge or missing link)",
+   "x": 150.326,
+   "y": 11.467
+  },
+  {
+   "severity": "info",
+   "check": "dead_end",
+   "element": "lane",
+   "id": 92,
+   "message": "no successor (map edge or missing link)",
+   "x": 138.419,
+   "y": 266.013
+  },
+  {
+   "severity": "info",
+   "check": "dead_end",
+   "element": "lane",
+   "id": 93,
+   "message": "no successor (map edge or missing link)",
+   "x": 138.486,
+   "y": 269.454
+  },
+  {
+   "severity": "info",
+   "check": "dead_end",
+   "element": "lane",
+   "id": 94,
+   "message": "no successor (map edge or missing link)",
+   "x": 138.553,
+   "y": 272.895
+  },
+  {
+   "severity": "info",
+   "check": "dead_end",
+   "element": "lane",
+   "id": 95,
+   "message": "no predecessor (map edge or missing link)",
+   "x": 138.62,
+   "y": 276.337
+  },
+  {
+   "severity": "info",
+   "check": "dead_end",
+   "element": "lane",
+   "id": 96,
+   "message": "no predecessor (map edge or missing link)",
+   "x": 138.686,
+   "y": 279.778
+  },
+  {
+   "severity": "info",
+   "check": "dead_end",
+   "element": "lane",
+   "id": 97,
+   "message": "no predecessor (map edge or missing link)",
+   "x": 138.753,
+   "y": 283.22
+  },
+  {
+   "severity": "info",
+   "check": "dead_end",
+   "element": "lane",
+   "id": 98,
+   "message": "no successor (map edge or missing link)",
+   "x": 119.58,
+   "y": 298.714
+  },
+  {
+   "severity": "info",
+   "check": "dead_end",
+   "element": "lane",
+   "id": 99,
+   "message": "no successor (map edge or missing link)",
+   "x": 116.68,
+   "y": 298.044
+  },
+  {
+   "severity": "info",
+   "check": "dead_end",
+   "element": "lane",
+   "id": 100,
+   "message": "no predecessor (map edge or missing link)",
+   "x": 112.82,
+   "y": 297.152
+  },
+  {
+   "severity": "info",
+   "check": "dead_end",
+   "element": "lane",
+   "id": 101,
+   "message": "no successor (map edge or missing link)",
+   "x": -123.993,
+   "y": 270.793
+  },
+  {
+   "severity": "info",
+   "check": "dead_end",
+   "element": "lane",
+   "id": 102,
+   "message": "no successor (map edge or missing link)",
+   "x": -123.793,
+   "y": 267.59
+  },
+  {
+   "severity": "info",
+   "check": "dead_end",
+   "element": "lane",
+   "id": 103,
+   "message": "no predecessor (map edge or missing link)",
+   "x": -123.593,
+   "y": 264.387
+  },
+  {
+   "severity": "info",
+   "check": "dead_end",
+   "element": "lane",
+   "id": 104,
+   "message": "no predecessor (map edge or missing link)",
+   "x": -123.393,
+   "y": 261.184
+  },
+  {
+   "severity": "info",
+   "check": "dead_end",
+   "element": "lane",
+   "id": 105,
+   "message": "no successor (map edge or missing link)",
+   "x": -102.901,
+   "y": 290.351
+  },
+  {
+   "severity": "info",
+   "check": "dead_end",
+   "element": "lane",
+   "id": 106,
+   "message": "no predecessor (map edge or missing link)",
+   "x": -107.945,
+   "y": 290.172
+  },
+  {
+   "severity": "info",
+   "check": "dead_end",
+   "element": "lane",
+   "id": 162,
+   "message": "no successor (map edge or missing link)",
+   "x": -47.048,
+   "y": 273.398
+  },
+  {
+   "severity": "info",
+   "check": "dead_end",
+   "element": "lane",
+   "id": 162,
+   "message": "no predecessor (map edge or missing link)",
+   "x": -5.113,
+   "y": 274.533
+  },
+  {
+   "severity": "info",
+   "check": "dead_end",
+   "element": "lane",
+   "id": 170,
+   "message": "no successor (map edge or missing link)",
+   "x": 128.359,
+   "y": -26.506
+  },
+  {
+   "severity": "info",
+   "check": "width",
+   "element": "lane",
+   "id": 28,
+   "message": "width varies 2.3-4.2 m",
+   "x": 43.098,
+   "y": 276.602
+  },
+  {
+   "severity": "info",
+   "check": "width",
+   "element": "lane",
+   "id": 33,
+   "message": "width varies 3.5-5.5 m",
+   "x": 66.142,
+   "y": 273.144
+  }
+ ]
+}

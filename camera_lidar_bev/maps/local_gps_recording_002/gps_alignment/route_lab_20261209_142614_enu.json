@@ -1,0 +1,148 @@
+{
+ "source_route": "/home/agxthor/NISSAN_RED_PANDA_STEERING/routes/lab_20261209_142614.json",
+ "written": "/home/agxthor/SingleCameraBev/camera_lidar_bev/maps/local_gps_recording_002/gps_alignment/route_lab_20261209_142614_enu.csv",
+ "points": 1921,
+ "step_m": 0.5,
+ "length_m": 960.0,
+ "mapping_route_length_m": 982.3,
+ "covers_mapping_s_m": [
+  12.4,
+  976.4
+ ],
+ "fit_onto_mapping_route": {
+  "rotation_deg": -0.2906,
+  "shift_east_m": -1.508,
+  "shift_north_m": 0.73,
+  "points_used": 418
+ },
+ "distance_to_mapping_route_m": {
+  "plain_conversion_median": 0.99,
+  "plain_conversion_p95": 1.67,
+  "after_fit_median": 0.33,
+  "after_fit_p95": 1.52
+ },
+ "offset_by_stretch": [
+  {
+   "from_m": 0,
+   "to_m": 50,
+   "offset_median_m": 1.64,
+   "offset_max_m": 2.13
+  },
+  {
+   "from_m": 50,
+   "to_m": 100,
+   "offset_median_m": 0.32,
+   "offset_max_m": 1.21
+  },
+  {
+   "from_m": 100,
+   "to_m": 150,
+   "offset_median_m": 0.54,
+   "offset_max_m": 1.08
+  },
+  {
+   "from_m": 150,
+   "to_m": 200,
+   "offset_median_m": 0.23,
+   "offset_max_m": 0.54
+  },
+  {
+   "from_m": 200,
+   "to_m": 250,
+   "offset_median_m": -0.06,
+   "offset_max_m": 0.13
+  },
+  {
+   "from_m": 250,
+   "to_m": 300,
+   "offset_median_m": -0.18,
+   "offset_max_m": 0.2
+  },
+  {
+   "from_m": 300,
+   "to_m": 350,
+   "offset_median_m": -0.23,
+   "offset_max_m": 0.47
+  },
+  {
+   "from_m": 350,
+   "to_m": 400,
+   "offset_median_m": 0.25,
+   "offset_max_m": 0.59
+  },
+  {
+   "from_m": 400,
+   "to_m": 450,
+   "offset_median_m": 0.89,
+   "offset_max_m": 1.24
+  },
+  {
+   "from_m": 450,
+   "to_m": 500,
+   "offset_median_m": 0.35,
+   "offset_max_m": 0.7
+  },
+  {
+   "from_m": 500,
+   "to_m": 550,
+   "offset_median_m": 0.72,
+   "offset_max_m": 0.76
+  },
+  {
+   "from_m": 550,
+   "to_m": 600,
+   "offset_median_m": 0.87,
+   "offset_max_m": 0.9
+  },
+  {
+   "from_m": 600,
+   "to_m": 650,
+   "offset_median_m": -0.29,
+   "offset_max_m": 0.86
+  },
+  {
+   "from_m": 650,
+   "to_m": 700,
+   "offset_median_m": 0.23,
+   "offset_max_m": 0.38
+  },
+  {
+   "from_m": 700,
+   "to_m": 750,
+   "offset_median_m": 0.02,
+   "offset_max_m": 0.13
+  },
+  {
+   "from_m": 750,
+   "to_m": 800,
+   "offset_median_m": 0.01,
+   "offset_max_m": 0.17
+  },
+  {
+   "from_m": 800,
+   "to_m": 850,
+   "offset_median_m": -0.01,
+   "offset_max_m": 0.08
+  },
+  {
+   "from_m": 850,
+   "to_m": 900,
+   "offset_median_m": 0.1,
+   "offset_max_m": 1.86
+  },
+  {
+   "from_m": 900,
+   "to_m": 950,
+   "offset_median_m": 1.32,
+   "offset_max_m": 1.96
+  },
+  {
+   "from_m": 950,
+   "to_m": 960,
+   "offset_median_m": 0.82,
+   "offset_max_m": 0.9
+  }
+ ],
+ "sensor_yaw_offset_deg": -0.82,
+ "note": "offset + = left of the mapping route; z and the sensor yaw offset are taken from the mapping drive; the GPS antenna lever arm is not modelled (the fit absorbs its average)"
+}

@@ -1,0 +1,4 @@
+# Model binaries are stored with Git LFS (git lfs install; git clone fetches them).
+models/**/*.pth filter=lfs diff=lfs merge=lfs -text
+models/**/*.onnx filter=lfs diff=lfs merge=lfs -text
+models/**/*.npz filter=lfs diff=lfs merge=lfs -text
