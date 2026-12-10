@@ -177,7 +177,7 @@ def main():
     cfg = PlannerConfig.from_args(args)
     stops = load_stops(route, args.map, cfg, to_route)
     core = RoutePlanner(route, stops, cfg, load_signals(route, args.map, cfg))
-    core.left_turns = load_left_turns(route, args.map, cfg)  # wait for oncoming traffic before turning left across it
+    core.left_turns = load_left_turns(route, args.map, cfg, to_route)  # wait for oncoming traffic before turning left across it
     core.fixtures = load_fixtures(route, args.map, cfg)  # poles / posts the detector calls people: not obstacles
     zones_file = args.map / 'speed_zones.json'  # your limits per stretch of road (tools/speed_zones.py); reloaded on change
     zone_watch = {'mtime': None, 'next': 0.0}

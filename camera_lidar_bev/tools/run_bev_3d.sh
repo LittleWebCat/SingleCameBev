@@ -17,6 +17,13 @@
 # --dbw: --tracker, and the planner plans closed loop (--continuity-mps = the cap, --max-accel-mps2 2: continues its own plan instead of
 # restarting from the measured speed each cycle) because the DBW bridge commands the lower of the tracker's and the
 # planner's speed (bev_bridge, branch bridge-planner-speed). Still nothing here commands the vehicle; the bridge does.
+# --dbw also starts tools/planner_relay.py: /camera_lidar_bev/path_tracking/status_planned = the tracker status with
+# target_speed_mps = min(tracker, planner), so stop signs, the cross-traffic wait, lights, the car ahead and speed zones
+# reach the bridge (mila_run.py reads that topic by default since 2026-12-10; before, the bridge saw only the tracker).
+#
+# --speed-only: for another steering controller (the MiLa steering device). The planner as with --dbw, but no Pure
+# Pursuit tracker and no relay: tools/speed_status.py publishes the planner's speed (steering 0, speed_only) on
+# /camera_lidar_bev/speed_planner/status, which mila_run.py --speed-only reads; the bridge then does not steer.
 #
 # --max-speed-mph N: the cap of the planner and the path tracker (default 10 mph, both); for comparing with your own
 # driving use about your usual speed. The DBW bridge has its own --max-speed-mph and commands the lowest of the three.
@@ -33,10 +40,12 @@
 # evaluation/centerpoint_ft_vs_default_001.txt).
 #
 # --route FILE: the route the tracker steers along and the planner plans along (default: the RTK route recorded
-# 2026-12-09, MAP/gps_alignment/route_lab_20261209_142614_enu.csv from tools/import_gps_route.py; stop lines and speed
-# zones are moved onto it). --route mapping: the mapping drive's MAP/gps_alignment/trajectory_enu.csv, the route before.
+# 2026-12-09 = the steering device's route.json, MAP/gps_alignment/route_lab_20261209_142614_drivefit_enu.csv from
+# tools/import_gps_route.py --fit-to data/drive_20261209T205237Z/drive.csv, placed on the map by the 2026-12-09 drive that
+# followed it; stop lines and speed zones are moved onto it). route_lab_20261209_142614_enu.csv is the same route fitted
+# onto the mapping drive instead (0.11 m apart). --route mapping: the mapping drive's MAP/gps_alignment/trajectory_enu.csv.
 #
-#   bash tools/run_bev_3d.sh [--map maps/local_gps_recording_002] [--route FILE|mapping] [--plots] [--map-view] [--no-speed-monitor] [--lanes] [--tracker] [--dbw] [--max-speed-mph N]
+#   bash tools/run_bev_3d.sh [--map maps/local_gps_recording_002] [--route FILE|mapping] [--plots] [--map-view] [--no-speed-monitor] [--lanes] [--tracker] [--dbw] [--speed-only] [--max-speed-mph N]
 #                            [--lidar-window front|centered] [--detector centerpoint|centerpoint_ft] [--ft-max-rate HZ]
 #                            [--ft-score S]
 set -u
@@ -52,6 +61,7 @@ PRED_ARGS=()
 PLANNER_ARGS=()
 TRACKER_SPEED=()
 DBW=0
+SPEED_ONLY=0
 MPS=4.4704
 LIDAR_WINDOW=front
 DETECTOR=centerpoint
@@ -68,6 +78,7 @@ while [ $# -gt 0 ]; do
     --lanes) PRED_ARGS+=(--lanes); shift ;;
     --tracker) TRACKER=1; shift ;;
     --dbw) TRACKER=1; DBW=1; shift ;;
+    --speed-only) DBW=1; SPEED_ONLY=1; shift ;;
     --max-speed-mph) MPS=$(/usr/bin/python3 -c "import sys; v=float(sys.argv[1]); assert 0 < v <= 25, 'max speed must be 0..25 mph'; print(round(v*0.44704, 4))" "$2") || exit 2
                      PLANNER_ARGS+=(--max-speed-mps "$MPS"); TRACKER_SPEED=(-p preview_speed_mps:=$MPS); shift 2 ;;
     --lidar-window) LIDAR_WINDOW=$2; [ "$2" = front ] || [ "$2" = centered ] || { echo "--lidar-window: front or centered"; exit 2; }; shift 2 ;;
@@ -80,7 +91,7 @@ while [ $# -gt 0 ]; do
 done
 MAPPING_ROUTE=$MAP/gps_alignment/trajectory_enu.csv
 case $ROUTE in
-  '') ROUTE=$MAP/gps_alignment/route_lab_20261209_142614_enu.csv
+  '') ROUTE=$MAP/gps_alignment/route_lab_20261209_142614_drivefit_enu.csv
       [ -f "$ROUTE" ] || ROUTE=$MAPPING_ROUTE ;;  # another --map: its own mapping drive
   mapping) ROUTE=$MAPPING_ROUTE ;;
 esac
@@ -211,6 +222,13 @@ if running 'tools/[r]oute_planner.py'; then
   [ ${#PLANNER_ARGS[@]} -gt 0 ] && echo "  ! --dbw: the running planner keeps its own settings; restart it for closed-loop planning"
 else
   start planner /usr/bin/python3 tools/route_planner.py --map "$MAP" --route "$ROUTE" "${PLANNER_ARGS[@]}"
+fi
+if [ $SPEED_ONLY = 1 ]; then
+  echo "6b speed-only planner output (-> /camera_lidar_bev/speed_planner/status, mila_run.py --speed-only)"
+  running 'tools/[s]peed_status.py' && echo "  already running (reused)" || start speedstatus /usr/bin/python3 tools/speed_status.py
+elif [ $DBW = 1 ]; then
+  echo "6b planner relay (planner speed -> /camera_lidar_bev/path_tracking/status_planned, the DBW bridge's input)"
+  running 'tools/[p]lanner_relay.py' && echo "  already running (reused)" || start relay /usr/bin/python3 tools/planner_relay.py
 fi
 
 if [ $PLOTS = 1 ]; then

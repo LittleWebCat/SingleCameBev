@@ -59,7 +59,11 @@ class PlannerConfig:
     # intersection from a standstill (left_turn_gap_s, left_turn_extra_s); it goes once they have been clear for
     # left_turn_clear_s. Traffic seen only after it went stops it at the left-turn waiting point before the first crossing
     # (the last safe place); past that it is committed. Replaces the left-turn wait at that intersection.
+    # 2026-12-10: lanes that MERGE into the car's path (main road from the right when turning left onto it) count, not
+    # only lanes that cross it. While waiting the plan holds 0 m/s where the car stopped (no creeping up to the line).
+    # Only the first T (stop sign 0); stop sign 40 (the T at route ~752 m) is a plain stop-and-go, operator's choice.
     stop_yield_stops: tuple = (0,)
+    stop_yield_merge_m: float = 1.5  # a cross-traffic lane this close to the route counts as reaching the car's path
     # Pass around small objects that do not move (cones; the detector often calls them 'person'), instead of stopping.
     # Only with the HD map's kerbs known (road_room), the object still >= nudge_still_s and never seen moving, the car's
     # side >= nudge_clearance_m from it, inside the kerbs, no oncoming vehicle when moving left, at <= nudge_speed_mps;
@@ -383,11 +387,30 @@ def route_crossing(route, s_from, s_to, path):
     return None
 
 
-def load_left_turns(route, map_dir, cfg):
+def route_merge(route, s_from, s_to, path, tol):
+    """(route s, distance along path) where the polyline path first comes within tol of the route between s_from and
+    s_to (a lane merging into the car's path, which never crosses it), or None."""
+    ss = np.arange(max(s_from, 0.0), min(s_to, route.length), 0.5)
+    if len(ss) < 2:
+        return None
+    rx, ry, _, _, _ = route.at(ss)
+    cum = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))]
+    fine = np.arange(0.0, cum[-1], 0.25)
+    px, py = np.interp(fine, cum, path[:, 0]), np.interp(fine, cum, path[:, 1])
+    d = np.hypot(px[:, None] - rx[None, :], py[:, None] - ry[None, :])
+    near = np.nonzero(d.min(axis=1) < tol)[0]
+    if not len(near):
+        return None
+    j = int(near[0])
+    return float(ss[int(np.argmin(d[j]))]), float(fine[j])
+
+
+def load_left_turns(route, map_dir, cfg, to_route=None):
     """Left turns of the route across oncoming lanes, from the aligned HD map (MAP/hdmap/hdmap3d_enu.json): for each
     intersection where the route turns left, the oncoming lanes (starting within 45 degrees of opposite to the
     approach) whose chain crosses the route there, with the crossing (route s, distance along the lane chain), and the
-    waiting point (front bumper left_turn_margin_m before the first crossing)."""
+    waiting point (front bumper left_turn_margin_m before the first crossing). to_route: as for load_stops, when the
+    route is not the mapping drive's (the stop-yield stop lines are stored against the mapping drive)."""
     hd_path = map_dir / 'hdmap/hdmap3d_enu.json'
     if not hd_path.exists():
         return []
@@ -395,7 +418,7 @@ def load_left_turns(route, map_dir, cfg):
     lanes = {e['id']: e for e in layers.get('lane_centerline', [])}
     xy = np.c_[route.x, route.y]
     wrap = lambda a: (a + math.pi) % (2 * math.pi) - math.pi
-    yield_stops = [st for st in load_stops(route, map_dir, cfg) if st['id'] in tuple(cfg.stop_yield_stops or ())]
+    yield_stops = [st for st in load_stops(route, map_dir, cfg, to_route) if st['id'] in tuple(cfg.stop_yield_stops or ())]
     turns = []
     for inter in layers.get('intersection', []):
         ins = inside(xy, np.array(inter['points'])[:, :2])
@@ -419,6 +442,8 @@ def load_left_turns(route, map_dir, cfg):
                     continue  # not oncoming (stop yield: not going the car's own way)
                 path = lane_chain(lanes, lid)
                 cp = route_crossing(route, route.s[i0] - 5, route.s[i1] + 5, path)
+                if cp is None and stop is not None:  # cross traffic merging into the car's path (from the right)
+                    cp = route_merge(route, route.s[i0] - 5, route.s[i1] + 20, path, cfg.stop_yield_merge_m)
                 if cp is not None:
                     cum = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))]
                     crossings.append({'lane': lid, 's_c': cp[0], 'd_c': cp[1], 'path': path, 'cum': cum})
@@ -678,10 +703,10 @@ class RoutePlanner:
             if lt.get('kind') == 'stop':  # at a stop sign: wait at the line after the full stop; committed once past
                 # the last place to stop before the first crossing (traffic seen only after the car went stops it there)
                 if not (lt['wait_s'] - 60 < s_ego < lt['inner_wait_s'] + 0.5):
-                    lt['state'], lt['reason'] = 'clear', None
+                    lt['state'], lt['reason'], lt['hold_s'] = 'clear', None, None
                     continue
             elif not (lt['wait_s'] - 60 < s_ego and front < lt['wait_s'] + cfg.lidar_to_front_m + 0.5):
-                lt['state'], lt['reason'] = 'clear', None  # far away, or committed / through
+                lt['state'], lt['reason'], lt['hold_s'] = 'clear', None, None  # far away, or committed / through
                 continue
             blocking = None
             for tr in tracks:
@@ -719,15 +744,24 @@ class RoutePlanner:
                 if blocking:
                     break
             if blocking:
+                if lt['state'] != 'yield' and lt.get('kind') == 'stop':
+                    # where to wait (2026-12-10): at the stop line if the car is still there, else as soon as it can
+                    # stop comfortably -- never rolling on to the last safe place while cross traffic passes (on
+                    # the 10 Dec drive it crept toward the crossing at 1-2 m/s with a car 1-3 s away)
+                    if s_ego <= lt['wait_s'] + 1.0:
+                        lt['hold_s'] = lt['wait_s']
+                    else:
+                        lt['hold_s'] = min(lt['inner_wait_s'],
+                                           s_ego + v_ego * v_ego / (2 * max(cfg.comfort_decel_mps2, 0.1)))
                 lt['state'], lt['clear_since'] = 'yield', None
                 lt['reason'] = (f"{'cross traffic' if lt.get('kind') == 'stop' else 'oncoming'} {blocking[0]} "
                                 f"{blocking[2]:.0f} m from the crossing, {blocking[1]:.1f} s")
             elif lt['state'] == 'yield':  # stay until the lanes have been clear for left_turn_clear_s (detections flicker)
                 lt['clear_since'] = lt.get('clear_since') or now
                 if now - lt['clear_since'] >= cfg.left_turn_clear_s:
-                    lt['state'], lt['reason'] = 'clear', None
+                    lt['state'], lt['reason'], lt['hold_s'] = 'clear', None, None
             else:
-                lt['state'], lt['reason'] = 'clear', None
+                lt['state'], lt['reason'], lt['hold_s'] = 'clear', None, None
 
     def nearest_stop(self, s_ego):
         return min((st for st in self.stops if st['stop_s'] > s_ego - 3.0), key=lambda st: st['stop_s'], default=None)
@@ -1020,8 +1054,12 @@ class RoutePlanner:
         for lt in self.left_turns:
             if lt['state'] == 'yield':
                 if lt.get('kind') == 'stop':  # at the stop line, or (already past it) before the first crossing
-                    targets.append((lt['wait_s'] if s_ego <= lt['wait_s'] + 1.0 else lt['inner_wait_s'],
-                                    'yield_cross_traffic', lt['id']))
+                    wait = lt.get('hold_s')
+                    if wait is None:
+                        wait = lt['wait_s'] if s_ego <= lt['wait_s'] + 1.0 else lt['inner_wait_s']
+                    if v0 < 0.3 and wait - 6.0 < s_ego < wait:
+                        wait = s_ego  # stopped short of it: hold 0 here instead of creeping up while waiting
+                    targets.append((wait, 'yield_cross_traffic', lt['id']))
                 else:
                     targets.append((lt['wait_s'], 'yield_left_turn', lt['id']))
         stop_s, stop_kind, stop_id = min(targets)

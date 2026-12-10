@@ -12,7 +12,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 from hdmap_lanes import HDMapLanes  # noqa: E402
-from planner_core import PlannerConfig, RoutePlanner, load_left_turns, load_stops  # noqa: E402
+from planner_core import PlannerConfig, RoutePlanner, load_left_turns, load_stops, mapping_to_route  # noqa: E402
 from route_geometry import Route  # noqa: E402
 
 MAP = ROOT / 'maps/local_gps_recording_002'
@@ -546,7 +546,43 @@ class StopYieldTest(unittest.TestCase):
 
     def test_lanes_are_both_ways_of_the_main_road(self):
         self.assertEqual(self.lt['wait_s'], self.stop['stop_s'])  # waits at the stop line, not inside
-        self.assertEqual({c['lane'] for c in self.lt['crossings']}, {166, 167, 168, 169})
+        # 173: from the opposite approach turning right into the lane the car turns into (merges, 2026-12-10)
+        self.assertEqual({c['lane'] for c in self.lt['crossings']}, {166, 167, 168, 169, 173})
+
+    def test_only_the_first_t_waits(self):
+        # stop sign 40 (the second T) is a plain stop: full stop, then go; no wait for cross traffic there
+        self.assertEqual([lt['stop_id'] for lt in self.pl.left_turns if lt.get('kind') == 'stop'], [0])
+
+    def test_rtk_route_waits_for_both_sides(self):
+        # on a route other than the mapping drive, the stop lines must be moved onto it (to_route), or the wait at the
+        # T is lost and only oncoming traffic is watched (the bug before 2026-12-10)
+        route = Route(MAP / 'gps_alignment/route_lab_20261209_142614_drivefit_enu.csv')
+        to_route = mapping_to_route(self.route, route)
+        to_route.mapping = self.route
+        lt = next(lt for lt in load_left_turns(route, MAP, PlannerConfig(), to_route) if lt['id'] == 0)
+        self.assertEqual(lt['kind'], 'stop')
+        self.assertTrue({166, 168} <= {c['lane'] for c in lt['crossings']})  # main road from the right and the left
+
+    def test_yield_after_leaving_the_line_stops_soon_not_at_the_crossing(self):
+        # 10 Dec drive: traffic appeared after the car had pulled 1-3 m past the line; the plan then crept on toward
+        # the last safe place (2 m before the first crossing) at 1-2 m/s while cars passed. It must stop where it
+        # comfortably can and hold 0 there.
+        self.run_stopped(lambda t: [], 3.0)                                # full stop, nothing coming: released
+        s, v = self.stop['stop_s'] + 3.0, 2.0
+        for k in range(10):
+            t = 3.0 + 0.05 * k
+            self.pl.lead_vehicle(t, [self.car_on(168, 75.0, t)], s, now=t, v_ego=v)  # 10 m/s, ~45 m off at 3 s
+            self.pl.update_left_turns(s, t, v)
+        self.assertEqual(self.lt['state'], 'yield')
+        self.assertLess(self.lt['hold_s'], s + 2.0)                       # v^2 / (2 * 1.5) = 1.3 m on
+        self.assertLess(self.lt['hold_s'], self.lt['inner_wait_s'] - 5.0)
+        p = self.pl.plan(s, 0.0, v, None)
+        self.assertLess(p['s'][-1], self.lt['hold_s'] + 0.3)                # never past the hold point
+
+    def test_holds_zero_where_it_stopped_short_while_waiting(self):
+        s = self.run_stopped(lambda t: [self.car_on(168, 45.0, t)], 3.0)
+        self.assertEqual(self.lt['state'], 'yield')
+        self.assertLess(max(self.pl.plan(s - 2.0, 0.0, 0.0, None)['v']), 0.05)  # 2 m short of the line: no creeping
 
     def test_waits_for_a_car_from_the_left(self):
         s = self.run_stopped(lambda t: [self.car_on(168, 45.0, t)], 3.0)  # past the 2 s full stop, car 15 m off at 3 s

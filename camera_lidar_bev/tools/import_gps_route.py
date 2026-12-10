@@ -76,6 +76,8 @@ def main():
     parser.add_argument('--out', type=Path, help='default: MAP/gps_alignment/route_<name>_enu.csv')
     parser.add_argument('--step-m', type=float, default=0.5, help='spacing of the written route')
     parser.add_argument('--smooth-m', type=float, default=0.03, help='spline smoothing, RMS metres per recorded point')
+    parser.add_argument('--fit-to', type=Path, help='fit onto a drive that followed this route (data/drive_<UTC>/drive.csv, '
+                        'the localized rear axle while moving) instead of the mapping drive\'s LiDAR route')
     args = parser.parse_args()
 
     doc = json.loads(args.route.read_text())
@@ -86,10 +88,16 @@ def main():
     mapping = np.genfromtxt(args.map / 'gps_alignment/trajectory_enu.csv', delimiter=',', names=True)
     line = np.c_[mapping['x_m'], mapping['y_m']]
 
-    # Fit onto the mapping drive's LiDAR route; points beyond its ends (or > 5 m away after a plain conversion) are left out.
-    d0, _, _ = nearest_on_polyline(gps, line)
+    # Fit onto the mapping drive's LiDAR route, or with --fit-to onto where the car actually drove while following this
+    # route; points beyond its ends (or > 5 m away after a plain conversion) are left out.
+    target = line
+    if args.fit_to:
+        drive = np.genfromtxt(args.fit_to, delimiter=',', names=True)
+        moving = np.hypot(drive['vx_mps'], drive['vy_mps']) > 0.5
+        target = np.c_[drive['x_m'], drive['y_m']][moving & np.isfinite(drive['x_m'])]
+    d0, _, _ = nearest_on_polyline(gps, target)
     use = d0 < 5.0
-    fit = least_squares(lambda x: nearest_on_polyline(rigid(gps[use], x), line)[0], np.zeros(3), loss='soft_l1', f_scale=0.3)
+    fit = least_squares(lambda x: nearest_on_polyline(rigid(gps[use], x), target)[0], np.zeros(3), loss='soft_l1', f_scale=0.3)
     xy = rigid(gps, fit.x)
 
     # Smooth resample (the recording has a point every ~2.3 m; straight segments between them would put curvature spikes
@@ -122,8 +130,8 @@ def main():
     dist, side, seg = nearest_on_polyline(dense, line)
     mapping_s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]
     s = np.arange(len(dense)) * length / max(len(dense) - 1, 1)
-    plain, _, _ = nearest_on_polyline(gps[use], line)
-    fitted, _, _ = nearest_on_polyline(xy[use], line)
+    plain, _, _ = nearest_on_polyline(gps[use], target)
+    fitted, _, _ = nearest_on_polyline(xy[use], target)
     stretches = []
     for a in np.arange(0, length, 50.0):
         m = (s >= a) & (s < a + 50)
@@ -135,9 +143,10 @@ def main():
         'source_route': str(args.route), 'written': str(out), 'points': len(dense), 'step_m': args.step_m,
         'length_m': round(length, 1), 'mapping_route_length_m': round(float(mapping_s[-1]), 1),
         'covers_mapping_s_m': [round(float(mapping_s[seg[0]]), 1), round(float(mapping_s[seg[-1]]), 1)],
+        'fit_onto': str(args.fit_to) if args.fit_to else 'mapping route',
         'fit_onto_mapping_route': {'rotation_deg': round(math.degrees(fit.x[0]), 4), 'shift_east_m': round(fit.x[1], 3),
                                    'shift_north_m': round(fit.x[2], 3), 'points_used': int(use.sum())},
-        'distance_to_mapping_route_m': {
+        'distance_to_fit_target_m': {
             'plain_conversion_median': round(float(np.median(plain)), 2), 'plain_conversion_p95': round(float(np.percentile(plain, 95)), 2),
             'after_fit_median': round(float(np.median(fitted)), 2), 'after_fit_p95': round(float(np.percentile(fitted, 95)), 2)},
         'offset_by_stretch': stretches, 'sensor_yaw_offset_deg': round(math.degrees(yaw_offset), 3),
@@ -147,7 +156,7 @@ def main():
     out.with_suffix('.json').write_text(json.dumps(report, indent=1) + '\n')
     print(f'wrote {out} ({len(dense)} points, {length:.0f} m; mapping route {mapping_s[-1]:.0f} m)')
     print(f"fit: rotation {report['fit_onto_mapping_route']['rotation_deg']:+.3f} deg, shift "
-          f"({fit.x[1]:+.2f} E, {fit.x[2]:+.2f} N) m; distance to the mapping route median/p95: plain conversion "
+          f"({fit.x[1]:+.2f} E, {fit.x[2]:+.2f} N) m onto {report["fit_onto"]}; distance to it median/p95: plain conversion "
           f"{np.median(plain):.2f}/{np.percentile(plain, 95):.2f} m, after the fit {np.median(fitted):.2f}/{np.percentile(fitted, 95):.2f} m")
     for st in stretches:
         if abs(st['offset_median_m']) >= 0.5 or st['offset_max_m'] >= 1.0:
